@@ -2,7 +2,88 @@
 // Run by the privileged migration owner at deploy time or in tests.
 // Never import or invoke from client bundles.
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+export function resolvePgSsl(connectionString, env = process.env) {
+  if (env.STAMPIES_PG_SSL === 'false') return false;
+  if (env.STAMPIES_PG_SSL === 'no-verify') return { rejectUnauthorized: false };
+  if (env.STAMPIES_PG_SSL === 'true') return { rejectUnauthorized: true };
+  if (connectionString) {
+    try {
+      const host = new URL(connectionString).hostname;
+      if (!host.includes('.') || host === 'localhost' || host === '127.0.0.1') {
+        return false;
+      }
+      return { rejectUnauthorized: true };
+    } catch {
+      return { rejectUnauthorized: true };
+    }
+  }
+  return false;
+}
+
+const MANAGED_TRANSACTIONAL_AUTHORITY_SQL = `
+BEGIN;
+CREATE OR REPLACE FUNCTION stampies_identity.lock_staff_authority(
+  p_business text, p_issuer text, p_subject text, p_operation text
+) RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $body$
+DECLARE
+  v_merchant uuid;
+  v_status text;
+  v_member_status text;
+  v_role text;
+BEGIN
+  SELECT m.id,m.status INTO v_merchant,v_status
+    FROM stampies_identity.merchants AS m WHERE m.business_id=p_business FOR SHARE;
+  IF NOT FOUND OR v_status <> 'active' THEN
+    RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='FORBIDDEN';
+  END IF;
+  SELECT ms.status,ms.role INTO v_member_status,v_role
+    FROM stampies_identity.merchant_memberships AS ms
+    WHERE ms.merchant_id=v_merchant AND ms.issuer=p_issuer AND ms.subject=p_subject FOR SHARE;
+  IF NOT FOUND OR v_member_status <> 'active' OR p_operation IS NULL OR NOT (
+    (p_operation IN ('create_location','create_program') AND v_role IN ('owner','admin')) OR
+    (p_operation IN ('grant','stamp','redeem','read_pass') AND v_role IN ('owner','admin','manager','staff'))
+  ) THEN
+    RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='FORBIDDEN';
+  END IF;
+  RETURN v_merchant;
+END $body$;
+REVOKE ALL ON FUNCTION stampies_identity.lock_staff_authority(text,text,text,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION stampies_identity.lock_enrollment_merchant(p_merchant uuid)
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $body$
+DECLARE v_merchant uuid; v_status text;
+BEGIN
+  SELECT m.id,m.status INTO v_merchant,v_status
+    FROM stampies_identity.merchants AS m WHERE m.id=p_merchant FOR SHARE;
+  IF NOT FOUND OR v_status <> 'active' THEN
+    RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='PROGRAM_UNAVAILABLE';
+  END IF;
+  RETURN v_merchant;
+END $body$;
+REVOKE ALL ON FUNCTION stampies_identity.lock_enrollment_merchant(uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION stampies_loyalty.lock_program_lifecycle(p_merchant uuid,p_program uuid)
+RETURNS SETOF stampies_loyalty.programs LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $body$
+  SELECT p.* FROM stampies_loyalty.programs AS p
+    WHERE p.merchant_id=p_merchant AND p.id=p_program FOR SHARE;
+$body$;
+REVOKE ALL ON FUNCTION stampies_loyalty.lock_program_lifecycle(uuid,uuid) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION stampies_loyalty.lock_location_lifecycle(p_merchant uuid,p_location uuid)
+RETURNS TABLE(id uuid,status text) LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp AS $body$
+  SELECT l.id,l.status FROM stampies_loyalty.locations AS l
+    WHERE l.merchant_id=p_merchant AND l.id=p_location FOR SHARE;
+$body$;
+REVOKE ALL ON FUNCTION stampies_loyalty.lock_location_lifecycle(uuid,uuid) FROM PUBLIC;
+COMMIT;
+`;
 
 export const MIGRATIONS = Object.freeze([
   { version: 'auth-001-merchant-identities', path: '../auth/postgres/001-merchant-identities.sql' },
@@ -36,8 +117,34 @@ export async function runMigrations({ pool, migrations = MIGRATIONS, log = () =>
   const appliedSet = new Set(existing.rows.map((r) => r.version));
   const newlyApplied = [];
 
+  const roleCheck = await pool.query(
+    'SELECT rolsuper, rolcreaterole FROM pg_catalog.pg_roles WHERE rolname = current_user',
+  );
+  const canCreateRole = Boolean(
+    roleCheck.rows[0]?.rolsuper || roleCheck.rows[0]?.rolcreaterole,
+  );
+
   for (const item of migrations) {
     if (appliedSet.has(item.version)) continue;
+    if (!canCreateRole && (item.version === 'loyalty-provision-runtime' || item.version === 'wallet-provision-runtime')) {
+      log(`Skipped ${item.version} (managed Postgres role lacks CREATEROLE)`);
+      await pool.query(
+        'INSERT INTO stampies_migrations(version) VALUES($1) ON CONFLICT (version) DO NOTHING',
+        [item.version],
+      );
+      newlyApplied.push(item.version);
+      continue;
+    }
+    if (!canCreateRole && item.version === 'loyalty-002-transactional-authority') {
+      await pool.query(MANAGED_TRANSACTIONAL_AUTHORITY_SQL);
+      await pool.query(
+        'INSERT INTO stampies_migrations(version) VALUES($1) ON CONFLICT (version) DO NOTHING',
+        [item.version],
+      );
+      newlyApplied.push(item.version);
+      log(`Applied migration ${item.version} (managed Postgres mode)`);
+      continue;
+    }
     const sql = readFileSync(new URL(item.path, import.meta.url), 'utf8');
     await pool.query(sql);
     await pool.query(
@@ -114,14 +221,14 @@ async function main() {
   const { default: pg } = await import('pg');
   const connectionString = process.env.STAMPIES_DATABASE_MIGRATION_URL || process.env.DATABASE_URL;
   const pool = connectionString
-    ? new pg.Pool({ connectionString })
+    ? new pg.Pool({ connectionString, ssl: resolvePgSsl(connectionString, process.env) })
     : new pg.Pool({
         host: process.env.STAMPIES_PG_HOST || '127.0.0.1',
         port: Number(process.env.STAMPIES_PG_PORT || 5432),
         database: process.env.STAMPIES_PG_DATABASE || 'stampies',
         user: process.env.STAMPIES_PG_MIGRATION_USER || process.env.STAMPIES_PG_USER || 'postgres',
         password: process.env.STAMPIES_PG_MIGRATION_PASSWORD || process.env.STAMPIES_PG_PASSWORD || '',
-        ssl: process.env.STAMPIES_PG_SSL === 'true' ? { rejectUnauthorized: true } : false,
+        ssl: resolvePgSsl(null, process.env),
       });
   try {
     const result = await runMigrations({ pool, log: (msg) => console.log(msg) });
@@ -134,7 +241,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().catch((err) => {
     console.error('Migration failed:', err.message);
     process.exit(1);

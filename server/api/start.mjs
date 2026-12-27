@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { createAppleSigner, createGoogleSigner } from '../wallet/signing.mjs';
 import { createAppleWalletPushSender } from '../wallet/apple-push.mjs';
+import { resolvePgSsl, runMigrations } from './migrate.mjs';
 import { createPlatformServer } from './platform-server.mjs';
 
 function normalizePem(value) {
@@ -66,7 +67,7 @@ export function loadPlatformConfig(env = process.env) {
   const db = env.DATABASE_URL
     ? {
         connectionString: env.DATABASE_URL,
-        ssl: env.STAMPIES_PG_SSL === 'false' ? false : { rejectUnauthorized: true },
+        ssl: resolvePgSsl(env.DATABASE_URL, env),
       }
     : {
         host: env.STAMPIES_PG_HOST || '127.0.0.1',
@@ -74,7 +75,7 @@ export function loadPlatformConfig(env = process.env) {
         database: env.STAMPIES_PG_DATABASE || 'stampies',
         user: env.STAMPIES_PG_USER || 'stampies_platform_runtime',
         password: env.STAMPIES_PG_PASSWORD || '',
-        ssl: env.STAMPIES_PG_SSL === 'true' ? { rejectUnauthorized: true } : false,
+        ssl: resolvePgSsl(null, env),
       };
 
   const oidc = {
@@ -150,6 +151,7 @@ export function loadPlatformConfig(env = process.env) {
       google: google || undefined,
     },
     stripe,
+    autoMigrate: env.STAMPIES_AUTO_MIGRATE === 'true',
     outboxIntervalMs: Number(env.STAMPIES_WALLET_OUTBOX_INTERVAL_MS || 5000),
     cleanup: pemFiles.cleanup,
   });
@@ -166,6 +168,11 @@ async function main() {
   pool.on('error', () => {
     console.error('Unexpected Postgres pool error.');
   });
+
+  if (config.autoMigrate) {
+    const mig = await runMigrations({ pool, log: (msg) => console.log(msg) });
+    console.log(`Auto-migrate complete: ${mig.applied.length} applied (${mig.total} total).`);
+  }
 
   const app = await createPlatformServer({
     pool,
