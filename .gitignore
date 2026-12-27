@@ -5,7 +5,10 @@ dist/
 .env.local
 *.log
 .DS_Store
-assets/*.png
 ios/
 android/
 .test-out/
+credentials.json
+*.p12
+*.mobileprovision
+*.p8

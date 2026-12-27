@@ -15,6 +15,7 @@
     },
     "testflight": {
       "channel": "testflight",
+      "credentialsSource": "local",
       "distribution": "store",
       "environment": "production",
       "ios": {
