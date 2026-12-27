@@ -2,18 +2,23 @@
   "expo": {
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0A0A0F",
+        "backgroundColor": "#111110",
         "foregroundImage": "./assets/icon.png"
       },
       "package": "au.fintex.stampies",
-      "versionCode": 1
+      "permissions": [
+        "CAMERA"
+      ],
+      "versionCode": 2
     },
     "icon": "./assets/icon.png",
     "ios": {
-      "buildNumber": "1",
+      "buildNumber": "17",
       "bundleIdentifier": "au.fintex.stampies",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "Stampies uses your camera to scan customer loyalty pass QR codes at the counter.",
+        "NSPhotoLibraryUsageDescription": "Stampies accesses your photo library when you choose a logo or cover photo for your loyalty pass."
       },
       "supportsTablet": false
     },
@@ -23,11 +28,11 @@
     "scheme": "stampies",
     "slug": "stampies",
     "splash": {
-      "backgroundColor": "#0A0A0F",
+      "backgroundColor": "#111110",
       "image": "./assets/splash.png",
       "resizeMode": "cover"
     },
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "version": "1.0.0",
     "web": {
       "favicon": "./assets/icon.png"
@@ -46,7 +51,9 @@
       "eas": {
         "projectId": "6b763cc2-7374-441c-bb17-04c5c4b7710c"
       },
-      "walletOrigin": ""
+      "apiOrigin": "https://stampies-api.onrender.com",
+      "walletOrigin": "https://stampies-api.onrender.com",
+      "webOrigin": "https://stampies-api.onrender.com"
     },
     "plugins": [
       "expo-secure-store",
