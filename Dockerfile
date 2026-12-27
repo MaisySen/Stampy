@@ -17,7 +17,6 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
 COPY --chown=node:node server ./server
 COPY --chown=node:node web ./web
 COPY --chown=node:node src/lib ./src/lib
-COPY --chown=node:node assets ./assets
 
 RUN chown -R node:node /app
 
