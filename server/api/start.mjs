@@ -1,15 +1,66 @@
 // Production entrypoint for the unified Stampies API + Web + Wallet server.
 // Reads secrets and configuration strictly from environment variables.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { createAppleSigner, createGoogleSigner } from '../wallet/signing.mjs';
 import { createAppleWalletPushSender } from '../wallet/apple-push.mjs';
 import { createPlatformServer } from './platform-server.mjs';
 
+function normalizePem(value) {
+  if (!value || typeof value !== 'string') return '';
+  return value.includes('\\n') ? value.replace(/\\n/g, '\n') : value;
+}
+
+function materializePemFiles(env) {
+  const entries = [
+    { pathKey: 'STAMPIES_WALLET_CERT_PATH', pemKey: 'STAMPIES_WALLET_CERT_PEM', file: 'pass-cert.pem' },
+    { pathKey: 'STAMPIES_WALLET_KEY_PATH', pemKey: 'STAMPIES_WALLET_KEY_PEM', file: 'pass-key.pem' },
+    { pathKey: 'STAMPIES_WALLET_INTERMEDIATE_PATH', pemKey: 'STAMPIES_WALLET_INTERMEDIATE_PEM', file: 'wwdr.pem' },
+    { pathKey: 'STAMPIES_WALLET_ROOT_PATH', pemKey: 'STAMPIES_WALLET_ROOT_PEM', file: 'root.pem' },
+    { pathKey: 'STAMPIES_GOOGLE_PRIVATE_KEY_PATH', pemKey: 'STAMPIES_GOOGLE_PRIVATE_KEY_PEM', file: 'google-key.pem' },
+  ];
+
+  const resolved = {};
+  let tempDir = null;
+
+  for (const entry of entries) {
+    if (env[entry.pathKey]) {
+      resolved[entry.pathKey] = env[entry.pathKey];
+      continue;
+    }
+    const pem = normalizePem(env[entry.pemKey]);
+    if (pem.trim()) {
+      if (!tempDir) {
+        tempDir = mkdtempSync(join(tmpdir(), 'stampies-wallet-'));
+      }
+      const target = join(tempDir, entry.file);
+      writeFileSync(target, pem.endsWith('\n') ? pem : `${pem}\n`, { mode: 0o600 });
+      resolved[entry.pathKey] = target;
+    }
+  }
+
+  return {
+    paths: resolved,
+    cleanup() {
+      if (tempDir) {
+        try {
+          rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          // Best-effort cleanup of temp PEM directory.
+        }
+        tempDir = null;
+      }
+    },
+  };
+}
+
 export function loadPlatformConfig(env = process.env) {
   const port = Number(env.PORT || env.STAMPIES_PORT || 3000);
   const host = env.HOST || env.STAMPIES_HOST || '0.0.0.0';
-  const origin = env.STAMPIES_ORIGIN || `http://127.0.0.1:${port}`;
+  const origin = env.STAMPIES_ORIGIN || env.RENDER_EXTERNAL_URL || `http://127.0.0.1:${port}`;
   const isProd = env.NODE_ENV === 'production';
 
   const db = env.DATABASE_URL
@@ -29,34 +80,39 @@ export function loadPlatformConfig(env = process.env) {
   const oidc = {
     issuer: env.STAMPIES_OIDC_ISSUER || `${new URL(origin).origin}/`,
     audience: env.STAMPIES_OIDC_AUDIENCE || 'stampies-api',
-    privateKeyPem: env.STAMPIES_OIDC_PRIVATE_KEY_PEM || '',
+    privateKeyPem: normalizePem(env.STAMPIES_OIDC_PRIVATE_KEY_PEM || ''),
     keyId: env.STAMPIES_OIDC_KID || undefined,
     allowEphemeral: !isProd && env.STAMPIES_OIDC_ALLOW_EPHEMERAL !== 'false',
   };
 
+  const pemFiles = materializePemFiles(env);
+  const teamId = env.STAMPIES_WALLET_TEAM_ID || env.STAMPIES_APPLE_TEAM_ID || '';
+  const certPath = pemFiles.paths.STAMPIES_WALLET_CERT_PATH;
+  const keyPath = pemFiles.paths.STAMPIES_WALLET_KEY_PATH;
+  const intermediatePath = pemFiles.paths.STAMPIES_WALLET_INTERMEDIATE_PATH;
+  const rootPath = pemFiles.paths.STAMPIES_WALLET_ROOT_PATH;
+
   let apple = null;
-  if (env.STAMPIES_WALLET_TEAM_ID && env.STAMPIES_WALLET_CERT_PATH &&
-      env.STAMPIES_WALLET_KEY_PATH && env.STAMPIES_WALLET_INTERMEDIATE_PATH &&
-      env.STAMPIES_WALLET_ROOT_PATH && env.STAMPIES_WALLET_ROOT_KEY) {
+  if (teamId && certPath && keyPath && intermediatePath && rootPath && env.STAMPIES_WALLET_ROOT_KEY) {
     const rootKey = Buffer.from(env.STAMPIES_WALLET_ROOT_KEY, 'base64url');
     const push = env.STAMPIES_WALLET_APNS_ENABLED === 'true'
       ? createAppleWalletPushSender({
-          teamIdentifier: env.STAMPIES_WALLET_TEAM_ID,
-          certificatePath: env.STAMPIES_WALLET_CERT_PATH,
-          privateKeyPath: env.STAMPIES_WALLET_KEY_PATH,
-          intermediatePath: env.STAMPIES_WALLET_INTERMEDIATE_PATH,
-          rootPath: env.STAMPIES_WALLET_ROOT_PATH,
+          teamIdentifier: teamId,
+          certificatePath: certPath,
+          privateKeyPath: keyPath,
+          intermediatePath,
+          rootPath,
         })
       : undefined;
     apple = {
       rootKey,
       push,
       makeSigner: (appleUpdates) => createAppleSigner({
-        teamIdentifier: env.STAMPIES_WALLET_TEAM_ID,
-        certificatePath: env.STAMPIES_WALLET_CERT_PATH,
-        privateKeyPath: env.STAMPIES_WALLET_KEY_PATH,
-        intermediatePath: env.STAMPIES_WALLET_INTERMEDIATE_PATH,
-        rootPath: env.STAMPIES_WALLET_ROOT_PATH,
+        teamIdentifier: teamId,
+        certificatePath: certPath,
+        privateKeyPath: keyPath,
+        intermediatePath,
+        rootPath,
         autoAssets: true,
         appleUpdates,
       }),
@@ -64,13 +120,14 @@ export function loadPlatformConfig(env = process.env) {
   }
 
   let google = null;
+  const googleKeyPath = pemFiles.paths.STAMPIES_GOOGLE_PRIVATE_KEY_PATH;
   if (env.STAMPIES_GOOGLE_ISSUER_ID && env.STAMPIES_GOOGLE_CLASS_ID &&
-      env.STAMPIES_GOOGLE_CLIENT_EMAIL && env.STAMPIES_GOOGLE_PRIVATE_KEY_PATH) {
+      env.STAMPIES_GOOGLE_CLIENT_EMAIL && googleKeyPath) {
     google = createGoogleSigner({
       issuerId: env.STAMPIES_GOOGLE_ISSUER_ID,
       classId: env.STAMPIES_GOOGLE_CLASS_ID,
       clientEmail: env.STAMPIES_GOOGLE_CLIENT_EMAIL,
-      privateKeyPath: env.STAMPIES_GOOGLE_PRIVATE_KEY_PATH,
+      privateKeyPath: googleKeyPath,
       origin: env.STAMPIES_WALLET_ORIGIN || origin,
     });
   }
@@ -94,6 +151,7 @@ export function loadPlatformConfig(env = process.env) {
     },
     stripe,
     outboxIntervalMs: Number(env.STAMPIES_WALLET_OUTBOX_INTERVAL_MS || 5000),
+    cleanup: pemFiles.cleanup,
   });
 }
 
@@ -119,7 +177,7 @@ async function main() {
   });
 
   app.outboxWorker.start(config.outboxIntervalMs);
-  await new Promise((resolve) => app.server.listen(config.port, config.host, resolve));
+  await new Promise((done) => app.server.listen(config.port, config.host, done));
   console.log(`Stampies platform server listening on ${config.host}:${config.port} (${config.origin})`);
 
   let stopping = false;
@@ -128,14 +186,16 @@ async function main() {
     stopping = true;
     await app.close();
     await pool.end();
+    config.cleanup();
     console.log('Stampies platform server stopped.');
     process.exit(0);
   };
   process.on('SIGINT', () => { void shutdown(); });
   process.on('SIGTERM', () => { void shutdown(); });
+  process.on('exit', () => { config.cleanup(); });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().catch((err) => {
     console.error('Stampies platform server failed to start:', err.message);
     process.exit(1);

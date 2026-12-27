@@ -22,6 +22,46 @@ import type {
 import { authSession, AuthSessionManager } from "./auth";
 
 export const DEFAULT_API_ORIGIN = "https://stampies.fintex.au";
+export const API_ORIGIN_OVERRIDE_KEY = "stampies:api_origin_override";
+
+interface OriginStorageLike {
+  getItem(key: string): Promise<string | null> | string | null;
+  setItem(key: string, value: string): Promise<void> | void;
+  removeItem(key: string): Promise<void> | void;
+}
+
+function getOriginStorage(): OriginStorageLike | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require("@react-native-async-storage/async-storage") as {
+      default?: OriginStorageLike;
+    };
+    if (mod?.default && typeof mod.default.getItem === "function") {
+      return mod.default;
+    }
+  } catch {
+    // Fallback to web localStorage or no-op in Node unit tests.
+  }
+  try {
+    const ls = (globalThis as { localStorage?: OriginStorageLike }).localStorage;
+    if (ls && typeof ls.getItem === "function") {
+      return ls;
+    }
+  } catch {
+    // Ignore restricted storage environments.
+  }
+  return null;
+}
+
+export function normalizeOriginOverride(input: string | null | undefined): string | null {
+  if (!input || typeof input !== "string") return null;
+  const trimmed = input.trim().replace(/\/+$/, "");
+  if (!trimmed) return null;
+  if (!/^https?:\/\/[^/\s]+/i.test(trimmed)) {
+    throw new Error("Server URL must start with https:// or http://");
+  }
+  return trimmed;
+}
 
 export interface ApiErrorDetails {
   [key: string]: unknown;
@@ -182,7 +222,7 @@ export interface CreateApiClientOptions {
 }
 
 export class StampiesApiClient {
-  private readonly baseUrl: string;
+  private baseUrl: string;
   private readonly sessionManager: AuthSessionManager;
   private readonly fetchImpl?: ApiFetch;
   private readonly onUnauthorized?: () => void;
@@ -196,6 +236,12 @@ export class StampiesApiClient {
   }
 
   getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  setBaseUrl(override?: string | null): string {
+    const normalized = normalizeOriginOverride(override);
+    this.baseUrl = resolveApiOrigin(normalized);
     return this.baseUrl;
   }
 
@@ -819,3 +865,34 @@ export function createApiClient(
 }
 
 export const apiClient = createApiClient();
+
+export async function loadApiOriginOverride(): Promise<string | null> {
+  const storage = getOriginStorage();
+  if (!storage) return null;
+  try {
+    const saved = await storage.getItem(API_ORIGIN_OVERRIDE_KEY);
+    const normalized = normalizeOriginOverride(saved);
+    if (normalized) {
+      apiClient.setBaseUrl(normalized);
+      return normalized;
+    }
+  } catch {
+    // Ignore corrupt or inaccessible storage.
+  }
+  return null;
+}
+
+export async function saveApiOriginOverride(
+  origin: string | null,
+): Promise<string> {
+  const normalized = normalizeOriginOverride(origin);
+  const storage = getOriginStorage();
+  if (storage) {
+    if (normalized) {
+      await storage.setItem(API_ORIGIN_OVERRIDE_KEY, normalized);
+    } else {
+      await storage.removeItem(API_ORIGIN_OVERRIDE_KEY);
+    }
+  }
+  return apiClient.setBaseUrl(normalized);
+}

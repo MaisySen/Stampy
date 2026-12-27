@@ -11,7 +11,12 @@ import {
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { ApiError, apiClient, generateIdempotencyKey } from "./src/lib/api";
+import {
+  ApiError,
+  apiClient,
+  generateIdempotencyKey,
+  loadApiOriginOverride,
+} from "./src/lib/api";
 import { authSession } from "./src/lib/auth";
 import type {
   LocationRecord,
@@ -104,11 +109,12 @@ function StampiesAppShell() {
     }
   }, []);
 
-  // M01: Hydrate SecureStore session on startup
+  // M01: Hydrate runtime server override & SecureStore session on startup
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        await loadApiOriginOverride();
         const session = await authSession.hydrate();
         if (cancelled) return;
         if (session) {
