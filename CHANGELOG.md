@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.0 (Build 20) - 2026-12-28
+
+Level-zero rebuild, full physical-device QA on Samsung Galaxy A12 (`SM-A127F`, Android 13), SSR customer portal, direct iOS Safari Apple Wallet handoff, and complete mobile/backend/admin contract alignment.
+
+Added and Fixed:
+
+- **True SSR Customer Portal (`/p/:publicCode`, `/card/:passToken`, `/card/:passToken/preferences`)**: Server-side rendered directly from PostgreSQL with real business name, WCAG auto-contrasted brand colour, stamp grid, vector SVG QR code, Guest Wi-Fi, Menu links, and 404 page for invalid/unpublished codes (zero "Loading business..." or "Loading QR..." placeholders).
+- **Direct Apple Wallet `.pkpass` Handoff & Dynamic Strip Art**: Added `GET /api/v1/public/wallet/apple/:grantToken` for native iOS Safari and mobile WebBrowser pass installation; upgraded `strip.png`/`@2x`/`@3x` to draw live filled/empty stamp punch progress, vermilion reward-ready state, voided projection, Guest Wi-Fi back fields, and real `/card/:token/preferences` back link.
+- **Database Migration `004`**: Added `wifi_ssid`, `wifi_password`, `photo_url`, `expiry_policy`, `expiry_days` on `programs` and `card_token` on `memberships`.
+- **Purged All Mobile Mocks & Fixed 15 Real Contract/Device Bugs**:
+  - Removed all demo data from `src/data.ts`.
+  - Fixed RN 0.79 / Hermes `expo-secure-store` session persistence (`src/lib/auth.ts`, verified across cold-kill `am force-stop` on Android 13).
+  - Fixed `SettingsScreen` crash (`merchant.billingStatus` undefined before billing fetch) and hardened all `.toUpperCase()` calls across mobile screens; added `billingStatus` and `locationQuota` to `formatMerchantSummary`.
+  - Fixed `SettingsScreen` `loadTeam()` wiping PIN confirmation and newly generated Staff Invite codes; hid `Revoke`/`Cycle Role` on owner/self rows.
+  - Fixed inverted `ProgramScreen` `LIVE`/`Pause` toggle, `OnboardingScreen` auto-publish + 4-12 stepper alignment, `PassBuilderScreen` 4-12 stepper + base64/https media validation + green save confirmation, `AnalyticsScreen` integer percentage display, `StampScreen` Counter QR error guard, and `PassInstallScreen` direct `.pkpass` URL.
+  - Fixed backend `COOLDOWN` `details.retryAfterSeconds` + catch-block error details forwarding, `card_token` pass lookup, customer detail event `delta` and `reason`, any-staff Counter Kiosk PIN verification, and Counter QR publish guard.
+- **End-to-End Physical Device & Live Production Verification**:
+  - Verified every mobile screen and user journey on connected Samsung Galaxy A12 (`SM-A127F`, Android 13, 720x1600): Auth, Legal, Sign Up, 4-Step Onboarding, Cold-Kill Session Persistence, Pass Hub, Pass Builder, Test Pass SSR Chrome Web Card, Counter QR, NFC, Manual Lookup + Stamp + Daily Limit + Cooldown Countdown, Analytics, Customers Detail, Win-Back Campaign, Team PIN + Staff Invite, Multi-Location CRUD, Counter Kiosk Mode Lock/Unlock, Audit Log, Light Mode, Permanent Account Deletion (`0` crashes, `0` JS errors in `logcat`).
+  - Verified 20/20 live E2E (`scripts/e2e-live.mjs`) and live SSR browser QA (`0` console errors, `0` failed requests) on `https://stampies-api.onrender.com`.
+  - Built final signed iOS Build 20 (`1.0.0 (20)`) and Android Preview APK v5 (`1.0.0 (5)`) with matching EAS OTA updates.
+
 ## 1.0.0 (Build 18) - 2026-12-28
 
 Counterpress mobile asset and preset alignment, native Build 18 (iOS) / Build 3 (Android), EAS OTA updates, App Store Connect metadata, and live production visual QA.

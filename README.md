@@ -55,12 +55,12 @@ Privacy, terms, and support pages live in `docs/PRIVACY.md`, `docs/TERMS.md`, an
 
 - Production API, Web Surfaces, and Wallet Server: `https://stampies-api.onrender.com` (Render Singapore, PostgreSQL 16, live Apple Wallet `.pkpass` signing with Pass Type ID `pass.au.fintex.stampies` and certificate `DZV9N9FF2V`)
 - Public Site: `/` (`https://stampies-api.onrender.com/`), `/privacy`, `/terms`, `/support`
-- Customer Zero-App Portal: `/p/:publicCode`, `/card/:passToken`, `/card/:passToken/preferences`
-- Merchant Web Dashboard: `/app` (Overview & Analytics, Pass Studio, Counter QR Kit, Web Stamper, Customers, Billing & AU GST, Team & Settings)
+- Customer Zero-App Portal (True SSR from PostgreSQL, zero loading placeholders): `/p/:publicCode`, `/card/:passToken`, `/card/:passToken/preferences`, plus direct iOS Safari `.pkpass` handoff at `GET /api/v1/public/wallet/apple/:grantToken`
+- Merchant Web Dashboard: `/app` (Overview & Analytics, Pass Studio, Counter QR Kit, Web Stamper, Customers, Billing & AU GST, Team & Settings, Staff Invite acceptance `/app/invite/:token`, Password Reset `/app/reset-password`)
 - Platform Super-Admin Console: `/admin`
-- Native iOS App (TestFlight Build 18, `1.0.0 (18)`, Xcode 26): App Store Connect ID `6837253268`, Bundle ID `au.fintex.stampies`, ASC Build `a5e58d2a-42b5-48c5-a58d-de87c27f3d91`, status `VALID` in `Internal` group and attached to App Store Version `1.0` (full `en-AU` App Store and TestFlight metadata populated)
-- Native Android Preview APK (`1.0.0 (3)`): EAS Build `faa40d49-392d-4bbe-9edf-e7d035f8c26f` (`https://expo.dev/artifacts/eas/z0XSGmLOIQA8Fn_K8pDZKNMZlDGWGnbRdGtS70QvtoQ.apk`)
-- EAS OTA Updates (`runtimeVersion: 1.0.0`): published to both `testflight` and `preview` branches (`213ba9d`)
+- Native iOS App (TestFlight Build 20, `1.0.0 (20)`, Xcode 26): App Store Connect ID `6837253268`, Bundle ID `au.fintex.stampies`, full `en-AU` App Store and TestFlight metadata populated
+- Native Android Preview APK (`1.0.0 (5)`): verified end-to-end on physical Samsung Galaxy A12 (`SM-A127F`, Android 13, 0 crashes, 0 JS errors)
+- EAS OTA Updates (`runtimeVersion: 1.0.0`): published to both `testflight` and `preview` branches
 - Branded custom domain `stampies.fintex.au` is pre-staged on Render (`srv-dcoh5jvb9u1s73etqv2g`) awaiting the GoDaddy SMS 2FA confirmation to save the CNAME record (`stampies` -> `stampies-api.onrender.com`).
 
 ## Design
