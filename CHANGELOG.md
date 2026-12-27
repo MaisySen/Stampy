@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0 (Build 18) - 2026-12-28
+
+Counterpress mobile asset and preset alignment, native Build 18 (iOS) / Build 3 (Android), EAS OTA updates, App Store Connect metadata, and live production visual QA.
+
+Added and Completed:
+
+- Regenerated Counterpress app icon (`assets/icon.png`, 1024x1024) and splash art (`assets/splash.png`, 1242x2436) in Stamp Forest `#154734`, warm stoneware `#F5F2EB`, and vermilion `#C24124` via `scripts/make-assets.py`.
+- Removed all remaining legacy Orbix colour presets and defaults across `src/components/BarChart.tsx`, `src/components/PassPreview.tsx`, `src/screens/OnboardingScreen.tsx`, `src/screens/PassBuilderScreen.tsx`, `src/lib/pass.ts`, and `web/assets/app.js` (`orbix` replaced with `forest`).
+- Built and submitted native iOS Build 18 (`1.0.0 (18)`, EAS `686a0850-029c-4524-8ea5-8805daa75bec`, submission `df044522-2201-4b1c-9b6a-cf407f147cf7`, ASC Build `a5e58d2a-42b5-48c5-a58d-de87c27f3d91`) verified `VALID` in TestFlight and attached to App Store Version `1.0`.
+- Built native Android Preview APK v3 (`1.0.0 (3)`, EAS `faa40d49-392d-4bbe-9edf-e7d035f8c26f`) and published EAS OTA updates to both `testflight` and `preview` branches (`runtimeVersion: 1.0.0`).
+- Populated complete App Store Connect (`6837253268`) `en-AU` Store metadata (subtitle, 1,110-char Apple 3.1.1-compliant description, keywords, promotional text, support/marketing/privacy URLs, copyright) and TestFlight `en-AU` beta localizations (`feedbackEmail: contact@fintex.au`, Build 18 What to Test notes).
+- Completed live production browser QA on `https://stampies-api.onrender.com` (0 console errors, 0 failed requests, Light/Dark Counterpress parity, Pass Studio `forest` cover, mobile `/p/:code` enrollment + `/card/:token` web pass, and permanent QA account deletion) alongside 19/19 live E2E pass.
+
 ## 1.0.0 (Build 17) - 2026-12-27
 
 Complete standalone Stampies production platform, live backend, Counterpress redesign, iOS TestFlight Build 17, and Android Preview APK.

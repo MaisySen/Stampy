@@ -58,8 +58,10 @@ Privacy, terms, and support pages live in `docs/PRIVACY.md`, `docs/TERMS.md`, an
 - Customer Zero-App Portal: `/p/:publicCode`, `/card/:passToken`, `/card/:passToken/preferences`
 - Merchant Web Dashboard: `/app` (Overview & Analytics, Pass Studio, Counter QR Kit, Web Stamper, Customers, Billing & AU GST, Team & Settings)
 - Platform Super-Admin Console: `/admin`
-- Native iOS App (TestFlight Build 17, `1.0.0 (17)`, Xcode 26): App Store Connect ID `6837253268`, Bundle ID `au.fintex.stampies`, status `VALID` in `Internal` group
-- Native Android Preview APK (`1.0.0 (2)`): EAS Build `d422475b-f4e4-4350-b787-6f6b31f8dd2f`
+- Native iOS App (TestFlight Build 18, `1.0.0 (18)`, Xcode 26): App Store Connect ID `6837253268`, Bundle ID `au.fintex.stampies`, ASC Build `a5e58d2a-42b5-48c5-a58d-de87c27f3d91`, status `VALID` in `Internal` group and attached to App Store Version `1.0` (full `en-AU` App Store and TestFlight metadata populated)
+- Native Android Preview APK (`1.0.0 (3)`): EAS Build `faa40d49-392d-4bbe-9edf-e7d035f8c26f` (`https://expo.dev/artifacts/eas/z0XSGmLOIQA8Fn_K8pDZKNMZlDGWGnbRdGtS70QvtoQ.apk`)
+- EAS OTA Updates (`runtimeVersion: 1.0.0`): published to both `testflight` and `preview` branches (`213ba9d`)
+- Branded custom domain `stampies.fintex.au` is pre-staged on Render (`srv-dcoh5jvb9u1s73etqv2g`) awaiting the GoDaddy SMS 2FA confirmation to save the CNAME record (`stampies` -> `stampies-api.onrender.com`).
 
 ## Design
 

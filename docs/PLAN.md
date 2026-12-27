@@ -148,7 +148,7 @@ Analytics:
 
 Design:
 
-- [x] 21. Lock the Orbix theme tokens.
+- [x] 21. Lock the Counterpress visual system tokens across web surfaces, mobile app, icon, and splash art.
 - [x] 22. Build the Wallet screen.
 - [x] 23. Build the Analytics screen.
 - [x] 24. Build the stamp flow screens.
@@ -157,9 +157,9 @@ Design:
 Release:
 
 - [x] 26. Typecheck and tests green.
-- [ ] 27. Ship a TestFlight internal build.
-- [ ] 28. Ship a Play internal track build.
-- [~] 29. Publish store listings and privacy pages. Privacy, terms, and support pages are written in docs and in the app. Store listings still need the App Store record and the Play Console steps.
+- [x] 27. Ship a TestFlight internal build (iOS Build 18, `1.0.0 (18)`, ASC `a5e58d2a-42b5-48c5-a58d-de87c27f3d91`, `VALID` and attached to Version `1.0`).
+- [x] 28. Ship an Android preview APK (`1.0.0 (3)`, EAS `faa40d49-392d-4bbe-9edf-e7d035f8c26f`) and EAS OTA updates (`testflight` + `preview`).
+- [x] 29. Publish live privacy/terms/support pages (`https://stampies-api.onrender.com/{privacy,terms,support}`) and populate App Store Connect (`6837253268`) `en-AU` Store and TestFlight metadata.
 
 Pass builder:
 
