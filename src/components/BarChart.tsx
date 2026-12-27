@@ -11,30 +11,28 @@ interface BarChartProps {
   subtitle?: string;
 }
 
-const BAR_COLORS = [
-  "#A78BFA",
-  "#C9B8FF",
-  "#E3B8FF",
-  "#FFB3D9",
-  "#FF9EC7",
-  "#FFC4A8",
-  "#FFD9A8",
-];
-
 export function BarChart({ data, subtitle }: BarChartProps) {
   const { theme } = useTheme();
   const max = Math.max(1, ...data.map((d) => d.stamps));
+  const barPalette = theme.isDark
+    ? ["#2E8B67", "#3AA27A", "#4EC492"]
+    : ["#2D7A5B", "#1F5E45", "#154734"];
   return (
     <View>
       <View style={styles.bars}>
-        {data.map((d, i) => (
+        {data.map((d, i) => {
+          const isPeak = d.stamps > 0 && d.stamps === max;
+          const barColor = isPeak
+            ? theme.colors.lavender
+            : barPalette[i % barPalette.length];
+          return (
           <View key={`${d.label}-${i}`} style={styles.column}>
             <View style={styles.barWrap}>
               <View
                 style={[
                   styles.bar,
                   {
-                    backgroundColor: BAR_COLORS[i % BAR_COLORS.length],
+                    backgroundColor: barColor,
                     height: d.stamps === 0 ? 4 : Math.max(8, (d.stamps / max) * 116),
                     opacity: d.stamps === 0 ? 0.3 : 1,
                   },
@@ -51,7 +49,8 @@ export function BarChart({ data, subtitle }: BarChartProps) {
               {d.stamps}
             </Text>
           </View>
-        ))}
+          );
+        })}
       </View>
       {subtitle ? (
         <Text style={[styles.note, { color: theme.colors.faint }]}>

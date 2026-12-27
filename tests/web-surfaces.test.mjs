@@ -22,7 +22,7 @@ function assertStrictSecurityHeaders(res) {
   assert.match(csp, /frame-ancestors 'none'/);
 }
 
-test("Public site GET / renders Orbix landing page with transparent pricing and CTAs", async () => {
+test("Public site GET / renders Counterpress landing page with transparent pricing and CTAs", async () => {
   const res = await router(new Request("https://stampies.au/"));
   assert.ok(res);
   assert.equal(res.status, 200);

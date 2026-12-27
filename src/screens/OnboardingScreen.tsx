@@ -80,7 +80,7 @@ export function OnboardingScreen({
   const [cooldownSeconds, setCooldownSeconds] = useState(60);
 
   // Step 4: Brand & publish
-  const [brandColor, setBrandColor] = useState("#C9B8FF");
+  const [brandColor, setBrandColor] = useState("#154734");
   const [coverStyle, setCoverStyle] = useState(COVERS[0].name);
 
   const [busy, setBusy] = useState(false);
@@ -88,7 +88,7 @@ export function OnboardingScreen({
 
   const cleanHex = /^#[0-9a-fA-F]{6}$/.test(brandColor.trim())
     ? brandColor.trim()
-    : "#C9B8FF";
+    : "#154734";
   const ink = accessiblePassInkColor(cleanHex);
   const ratio = contrastRatio(cleanHex, ink);
   const wcagPass = ratio >= 4.5;
@@ -131,7 +131,7 @@ export function OnboardingScreen({
     }
     if (current === 4) {
       if (!/^#[0-9a-fA-F]{6}$/.test(brandColor.trim())) {
-        return "Brand color must be a valid 6-digit hex code (e.g. #C9B8FF).";
+        return "Brand color must be a valid 6-digit hex code (e.g. #154734).";
       }
     }
     return null;
@@ -640,7 +640,7 @@ export function OnboardingScreen({
               <TextInput
                 value={brandColor}
                 onChangeText={setBrandColor}
-                placeholder="#C9B8FF"
+                placeholder="#154734"
                 placeholderTextColor={theme.colors.faint}
                 autoCapitalize="characters"
                 style={[

@@ -116,7 +116,7 @@ export function validatePassProgram(program: PassProgram): string[] {
     );
   }
   if (!/^#[0-9A-Fa-f]{6}$/.test(program.brandColor.trim())) {
-    errors.push("Brand colour must be a hex colour like #C9B8FF.");
+    errors.push("Brand colour must be a hex colour like #154734.");
   }
   if (program.cover.trim().length === 0) {
     errors.push("Cover style is required.");

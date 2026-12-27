@@ -57,7 +57,7 @@ export function PassBuilderScreen({
   const [expiryDate, setExpiryDate] = useState(program.expiryDate ?? "");
 
   // M15 Design
-  const [brandColor, setBrandColor] = useState(program.brandColor || "#C9B8FF");
+  const [brandColor, setBrandColor] = useState(program.brandColor || "#154734");
   const [coverStyle, setCoverStyle] = useState(
     program.coverStyle || COVERS[0].name,
   );
@@ -85,7 +85,7 @@ export function PassBuilderScreen({
 
   const cleanHex = /^#[0-9a-fA-F]{6}$/.test(brandColor.trim())
     ? brandColor.trim()
-    : "#C9B8FF";
+    : "#154734";
   const ink = accessiblePassInkColor(cleanHex);
   const ratio = contrastRatio(cleanHex, ink);
   const wcagPass = ratio >= 4.5;
@@ -462,7 +462,7 @@ export function PassBuilderScreen({
             <TextInput
               value={brandColor}
               onChangeText={setBrandColor}
-              placeholder="#C9B8FF"
+              placeholder="#154734"
               placeholderTextColor={theme.colors.faint}
               autoCapitalize="characters"
               style={[

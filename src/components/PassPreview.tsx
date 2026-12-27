@@ -10,19 +10,19 @@ export interface CoverStyle {
 }
 
 export const COVERS: CoverStyle[] = [
-  { name: "Lavender dusk", colors: ["#C9B8FF", "#FFB3D9", "#FFD9A8"] },
-  { name: "Pink morning", colors: ["#FFB3D9", "#FFC4E0", "#FFE3C2"] },
-  { name: "Peach sunset", colors: ["#FFD9A8", "#FFB3A8", "#FF9EC7"] },
-  { name: "Forest night", colors: ["#3DDC97", "#7AD9C0", "#C9B8FF"] },
+  { name: "Forest press", colors: ["#154734", "#1F5E45", "#0E3325"] },
+  { name: "Roastery espresso", colors: ["#2B1D14", "#442E21", "#1B120C"] },
+  { name: "Terracotta clay", colors: ["#9E3A24", "#C24124", "#742818"] },
+  { name: "Harbour navy", colors: ["#1C2E4A", "#2B446B", "#121E32"] },
 ];
 
 export const BRAND_COLORS: Array<{ name: string; value: string }> = [
-  { name: "Lavender", value: "#C9B8FF" },
-  { name: "Deep Violet", value: "#4F46E5" },
-  { name: "Rose", value: "#FFB3D9" },
-  { name: "Peach", value: "#FFD9A8" },
-  { name: "Emerald", value: "#117A47" },
-  { name: "Midnight", value: "#16161D" },
+  { name: "Forest", value: "#154734" },
+  { name: "Espresso", value: "#2B1D14" },
+  { name: "Terracotta", value: "#9E3A24" },
+  { name: "Navy", value: "#1C2E4A" },
+  { name: "Charcoal", value: "#1F2421" },
+  { name: "Stoneware", value: "#E6DFD0" },
 ];
 
 export interface PassDraft {
@@ -71,7 +71,7 @@ export function PassPreview({
     draft.photoUrl.trim().startsWith("data:image/");
   const validHex = /^#[0-9a-fA-F]{6}$/.test(draft.brandColor.trim())
     ? draft.brandColor.trim()
-    : "#C9B8FF";
+    : "#154734";
   const ink = accessiblePassInkColor(validHex);
 
   const platformBadge =
@@ -315,7 +315,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   coverInitial: {
-    color: "#17171E",
+    color: "#F5F2EB",
     fontSize: 44,
     fontWeight: "700",
   },

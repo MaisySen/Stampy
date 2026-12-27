@@ -40,12 +40,12 @@ test("generateQrMatrix rejects empty input", () => {
 
 test("WCAG contrastRatio and accessiblePassInkColor meet AA (>= 4.5:1)", () => {
   const swatches = [
-    "#C9B8FF",
-    "#4F46E5",
-    "#FFB3D9",
-    "#FFD9A8",
-    "#117A47",
-    "#16161D",
+    "#154734",
+    "#2B1D14",
+    "#9E3A24",
+    "#1C2E4A",
+    "#1F2421",
+    "#E6DFD0",
     "#FFFFFF",
     "#0A0A0F",
   ];

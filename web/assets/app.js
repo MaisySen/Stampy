@@ -489,7 +489,7 @@
             <div class="field">
               <label for="studio-cover">Cover style</label>
               <select id="studio-cover" class="select">
-                ${["classic", "minimal", "bold", "editorial", "orbix"]
+                ${["classic", "minimal", "bold", "editorial", "forest"]
                   .map((s) => `<option value="${s}" ${(program.coverStyle || "classic") === s ? "selected" : ""}>${s}</option>`)
                   .join("")}
               </select>

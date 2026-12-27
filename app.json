@@ -9,11 +9,11 @@
       "permissions": [
         "CAMERA"
       ],
-      "versionCode": 2
+      "versionCode": 3
     },
     "icon": "./assets/icon.png",
     "ios": {
-      "buildNumber": "17",
+      "buildNumber": "18",
       "bundleIdentifier": "au.fintex.stampies",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
