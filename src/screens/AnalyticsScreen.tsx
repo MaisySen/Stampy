@@ -758,7 +758,7 @@ export function AnalyticsScreen({
                         fontWeight: "700",
                       }}
                     >
-                      {c.state.toUpperCase()}
+                      {String(c.state || "active").toUpperCase()}
                     </Text>
                   </View>
                 </View>
@@ -878,7 +878,7 @@ export function AnalyticsScreen({
                     <Text
                       style={{ color: theme.colors.text, ...type.bodyStrong }}
                     >
-                      {camp.kind.toUpperCase()}: {camp.message}
+                      {String(camp.kind || "winback").toUpperCase()}: {camp.message}
                     </Text>
                     <Text style={{ color: theme.colors.muted, ...type.caption }}>
                       Queued: {camp.queued} | Opt-out: {camp.skippedOptOut} |
@@ -1040,7 +1040,7 @@ export function AnalyticsScreen({
                             ...type.bodyStrong,
                           }}
                         >
-                          {ev.kind.toUpperCase()} ({ev.delta >= 0 ? `+${ev.delta}` : ev.delta}) - {ev.method}
+                          {String(ev.kind || "stamp").toUpperCase()} ({ev.delta >= 0 ? `+${ev.delta}` : ev.delta}) - {ev.method}
                         </Text>
                         <Text
                           style={{ color: theme.colors.muted, ...type.caption }}

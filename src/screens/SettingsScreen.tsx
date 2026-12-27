@@ -377,7 +377,7 @@ export function SettingsScreen({
           {user?.name || "Merchant User"}
         </Text>
         <Text style={[styles.muted, { color: theme.colors.muted }]}>
-          {user?.email || ""} - Role: {merchant.role.toUpperCase()}
+          {user?.email || ""} - Role: {String(merchant.role || "staff").toUpperCase()}
         </Text>
         <Text style={{ color: theme.colors.faint, ...type.caption }}>
           Server: {apiClient.getBaseUrl()}
@@ -443,11 +443,11 @@ export function SettingsScreen({
           PLAN & SUBSCRIPTION STATUS
         </Text>
         <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-          {(billing?.plan ?? merchant.billingStatus).toUpperCase()} PLAN
+          {String(billing?.plan ?? merchant.billingStatus ?? (merchant as { plan?: string }).plan ?? "trial").toUpperCase()} PLAN
         </Text>
         <Text style={[styles.muted, { color: theme.colors.muted }]}>
           Locations: {billing?.locationsUsed ?? locations.length} /{" "}
-          {billing?.locationQuota ?? merchant.locationQuota}
+          {billing?.locationQuota ?? merchant.locationQuota ?? 1}
           {billing?.trialEndsAt
             ? ` - Trial ends ${new Date(billing.trialEndsAt).toLocaleDateString()}`
             : ""}

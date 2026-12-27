@@ -143,6 +143,7 @@ function formatUser(row) {
 }
 
 function formatMerchantSummary(row) {
+  const plan = row.plan ?? 'trial';
   return {
     id: row.id,
     businessId: row.business_id,
@@ -151,7 +152,9 @@ function formatMerchantSummary(row) {
     role: row.role ?? undefined,
     category: row.category ?? 'cafe',
     logoUrl: row.logo_url ?? null,
-    plan: row.plan ?? 'trial',
+    plan,
+    billingStatus: plan,
+    locationQuota: Number(row.location_quota ?? 1),
     trialEndsAt: row.trial_ends_at ? new Date(row.trial_ends_at).toISOString() : null,
   };
 }

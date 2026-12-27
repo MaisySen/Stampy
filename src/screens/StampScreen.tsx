@@ -818,7 +818,7 @@ export function StampScreen({
                     </Text>
                     <View style={styles.passStateBadge}>
                       <Text style={styles.passStateText}>
-                        {activePass.state.toUpperCase()}
+                        {String(activePass.state || "active").toUpperCase()}
                       </Text>
                     </View>
                   </View>

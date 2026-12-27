@@ -220,7 +220,7 @@ export function ProgramScreen({
             ]}
           >
             <Text style={[styles.statusText, { color: statusColor }]}>
-              {isPublished ? "LIVE" : program.status.toUpperCase()}
+              {isPublished ? "LIVE" : String(program.status || "draft").toUpperCase()}
             </Text>
           </View>
         </View>

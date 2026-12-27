@@ -119,7 +119,8 @@ export function LocationSwitcherModal({
                         },
                       ]}
                     >
-                      {m.category} - {m.role.toUpperCase()} - {m.billingStatus}
+                      {m.category} - {String(m.role || "staff").toUpperCase()} -{" "}
+                      {m.billingStatus ?? (m as { plan?: string }).plan ?? "trial"}
                     </Text>
                   </View>
                   {selected ? (
