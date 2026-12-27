@@ -115,6 +115,7 @@ function serviceFixture(t, googleCalls) {
   const ownerId = 'fixture_owner_opaque_value_001';
   const service = openWalletService({
     origin, tokenDbPath: join(dir, 'tokens.db'), now: () => 1790000000000,
+    authorizeStamp: async () => true,
     lookupOwnedPass: async (o) => (o.ownerId === ownerId && ledger.has(o.passId) ? ledger.get(o.passId) : null),
     apple: {
       rootKey: Buffer.alloc(32, 17), updateDbPath: join(dir, 'updates.db'),

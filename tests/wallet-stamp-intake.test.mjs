@@ -113,7 +113,7 @@ test('stamp intake rejects unauthorised callers before recording any stamp', asy
   assert.equal((await postStamp(f.service, endpoint, stamp, 'application/json', null)).status, 403);
   assert.equal((await postStamp(f.service, endpoint, stamp, 'application/json', 'Bearer wrong')).status, 403);
   assert.deepEqual(await reply(await postStamp(f.service, endpoint, stamp)),
-    {status: 200, json: {recorded: true, duplicate: false, stamps: 1}});
+    {status: 200, json: {recorded: true, duplicate: false, stamps: 1, state: 'active'}});
 });
 
 test('stamp intake is unavailable until the host provides an authorizer', async (t) => {
