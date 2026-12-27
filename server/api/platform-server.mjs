@@ -430,7 +430,7 @@ export async function createPlatformServer({
        JOIN stampies_identity.merchant_memberships AS mm
          ON mm.merchant_id = m.id AND mm.issuer = $2 AND mm.subject = $3
        LEFT JOIN stampies_identity.merchant_profiles AS mp ON mp.merchant_id = m.id
-       WHERE m.business_id = $1`,
+       WHERE m.business_id = $1 OR m.id::text = $1`,
       [businessId, oidcIssuer.issuer, userId],
     );
     if (res.rows.length !== 1) {

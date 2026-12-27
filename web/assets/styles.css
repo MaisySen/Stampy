@@ -650,13 +650,29 @@ a:hover {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .qr-frame svg {
   display: block;
   width: 184px;
-  height: 184px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 1;
   shape-rendering: crispEdges;
+}
+
+.pass-card .qr-frame {
+  padding: 6px;
+  flex-shrink: 0;
+  width: 96px;
+  height: 96px;
+}
+
+.pass-card .qr-frame svg {
+  width: 100% !important;
+  height: 100% !important;
 }
 
 /* Dashboard / Admin Shell */

@@ -120,8 +120,8 @@
     state.merchants = Array.isArray(me.merchants) ? me.merchants : [];
     state.isPlatformAdmin = Boolean(me.isPlatformAdmin);
     if (state.merchants.length > 0) {
-      const exists = state.merchants.some((m) => m.id === state.activeBusinessId);
-      state.activeBusinessId = exists ? state.activeBusinessId : state.merchants[0].id;
+      const exists = state.merchants.some((m) => (m.businessId || m.id) === state.activeBusinessId);
+      state.activeBusinessId = exists ? state.activeBusinessId : (state.merchants[0].businessId || state.merchants[0].id);
       await loadMerchantDetail();
     } else {
       state.activeBusinessId = null;
@@ -843,7 +843,7 @@
           <div class="field mb-0" style="padding: 4px 6px 10px;">
             <label for="merchant-switcher" class="caption">Business</label>
             <select id="merchant-switcher" class="select">
-              ${state.merchants.map((m) => `<option value="${UI.escapeHtml(m.id)}" ${m.id === state.activeBusinessId ? "selected" : ""}>${UI.escapeHtml(m.name)}</option>`).join("")}
+              ${state.merchants.map((m) => { const bid = m.businessId || m.id; return `<option value="${UI.escapeHtml(bid)}" ${bid === state.activeBusinessId ? "selected" : ""}>${UI.escapeHtml(m.name)}</option>`; }).join("")}
             </select>
           </div>
           ${tabs.map((t) => `<button type="button" class="sidebar-btn ${state.tab === t.id ? "is-active" : ""}" data-tab="${t.id}">${t.label}</button>`).join("")}
@@ -1019,7 +1019,7 @@
               },
             }),
           });
-          state.activeBusinessId = created.merchant.id;
+          state.activeBusinessId = created.merchant.businessId || created.merchant.id;
           await hydrateWorkspace();
           setFeedback("Workspace created! Your 1-month free trial is now active.", null);
           render();
