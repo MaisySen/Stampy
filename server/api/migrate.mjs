@@ -118,16 +118,14 @@ export async function runMigrations({ pool, migrations = MIGRATIONS, log = () =>
   const newlyApplied = [];
 
   const roleCheck = await pool.query(
-    'SELECT rolsuper, rolcreaterole FROM pg_catalog.pg_roles WHERE rolname = current_user',
+    'SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user',
   );
-  const canCreateRole = Boolean(
-    roleCheck.rows[0]?.rolsuper || roleCheck.rows[0]?.rolcreaterole,
-  );
+  const isSuperuser = Boolean(roleCheck.rows[0]?.rolsuper);
 
   for (const item of migrations) {
     if (appliedSet.has(item.version)) continue;
-    if (!canCreateRole && (item.version === 'loyalty-provision-runtime' || item.version === 'wallet-provision-runtime')) {
-      log(`Skipped ${item.version} (managed Postgres role lacks CREATEROLE)`);
+    if (!isSuperuser && (item.version === 'loyalty-provision-runtime' || item.version === 'wallet-provision-runtime')) {
+      log(`Skipped ${item.version} (managed non-superuser Postgres role)`);
       await pool.query(
         'INSERT INTO stampies_migrations(version) VALUES($1) ON CONFLICT (version) DO NOTHING',
         [item.version],
@@ -135,7 +133,7 @@ export async function runMigrations({ pool, migrations = MIGRATIONS, log = () =>
       newlyApplied.push(item.version);
       continue;
     }
-    if (!canCreateRole && item.version === 'loyalty-002-transactional-authority') {
+    if (!isSuperuser && item.version === 'loyalty-002-transactional-authority') {
       await pool.query(MANAGED_TRANSACTIONAL_AUTHORITY_SQL);
       await pool.query(
         'INSERT INTO stampies_migrations(version) VALUES($1) ON CONFLICT (version) DO NOTHING',
