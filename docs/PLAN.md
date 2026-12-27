@@ -77,7 +77,7 @@ No login and no ads for now. No hard coded popular content. Lists are user made 
 
 ## Store
 
-App Store record is done. Name Stampies. Language English (Australia). Bundle ID au.fintex.stampies. SKU stampies-ios-1. Platform iOS. Full Access. Apple ID 6837253268, in eas.json on main. The Admin App Store Connect API key is confirmed, 2026-11-21. The EAS project ID is 6b763cc2-7374-441c-bb17-04c5c4b7710c, in app.json and eas.json on main, with preview and production channels separate. The Google Play service account key is still needed for this Tab, but Google work is held for now. The Stampies CI workflow is on main, with the SQLite flag for the Wallet server tests.
+App Store record is live. Name Stampies. Language English (Australia). Bundle ID au.fintex.stampies. SKU stampies-ios-1. Platform iOS. Apple ID 6837253268 in eas.json on main. EAS project ID 6b763cc2-7374-441c-bb17-04c5c4b7710c. iOS Build 17 (1.0.0 (17), Xcode 26) is live and VALID in TestFlight Internal group, backed by https://stampies-api.onrender.com with live Apple Wallet .pkpass signing (cert DZV9N9FF2V). Android preview APK (versionCode 2) is built on EAS. All three GitHub Actions workflows (Stampies CI, Stampies Loyalty Ledger, Stampies Merchant Auth) run green on main.
 
 ## Pricing
 

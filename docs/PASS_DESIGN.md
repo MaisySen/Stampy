@@ -1,9 +1,7 @@
 # Stampies Wallet pass design
 
 Publisher: Fintex Australia Pty Ltd.
-This doc describes the pass data only. It does not sign a pass.
-Signing needs a server. The server holds the Apple and Google keys.
-No key lives in this repo. No login is needed to add a pass. No ads are shown.
+Live signing runs on `https://stampies-api.onrender.com` using Pass Type ID `pass.au.fintex.stampies` (certificate `DZV9N9FF2V`), pure-Node `@1x/@2x/@3x` PNG asset synthesis (`server/wallet/pass-assets.mjs`), and WCAG >= 4.5:1 auto-contrasted foreground ink. No key lives in this repo. No customer login is needed to add a pass. No ads are shown.
 
 ## The pass in one line
 

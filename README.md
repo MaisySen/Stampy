@@ -42,19 +42,28 @@ Privacy, terms, and support pages live in `docs/PRIVACY.md`, `docs/TERMS.md`, an
 
 ## What is in this repo
 
-- `App.tsx` and `src/`: the Expo app. Customer Wallet card, stamp flow, business Analytics, program settings, and the pass builder.
-- `src/components/PassPreview.tsx`: the live phone preview for a pass, with the photo, stamp count, QR code, and Powered by Stampies mark.
-- `src/screens/LegalScreen.tsx`: in-app privacy, terms, and support pages, opened from Program.
-- `docs/PRIVACY.md`, `docs/TERMS.md`, `docs/SUPPORT.md`: the store readiness pages.
-- `src/lib/fraud.ts`, `src/lib/loyalty.ts`, `src/lib/analytics.ts`, `src/lib/stamps.ts`: pure logic, covered by tests in `tests/`.
-- `docs/PLAN.md`: the full plan, condensed.
-- `docs/DECISIONS.md`: the 5 open decisions and their recommendations.
-- `docs/RELEASES.md`: build records. `CHANGELOG.md`: what changed per version.
-- `app.json`, `eas.json`: Expo config and channels.
+- `App.tsx` and `src/`: the Expo SDK 53 app (28 merchant and counter screens, Counterpress theme, SecureStore JWT auth, live camera QR scanner, offline stamp queue with authenticated drain, Pass Studio, Counter QR Kit, Analytics, Customers, Billing, Team, and permanent in-app Account Deletion).
+- `server/auth/`: standalone RS256 OIDC issuer (`/.well-known/openid-configuration`, `/.well-known/jwks.json`), scrypt password hashing, refresh rotation, staff invites, and counter PIN verification.
+- `server/loyalty/`: canonical PostgreSQL 16 loyalty ledger, cooldown/daily limits, dynamic counter QR codes, opt-in win-back campaigns, audit logs, and wallet projection outbox.
+- `server/wallet/`: Apple Wallet `.pkpass` CMS signing (`openssl smime`), pure-Node `@1x/@2x/@3x` PNG asset generation with WCAG auto-contrast, PassKit `/v1` update protocol, APNs wake worker, and Google Wallet updater.
+- `server/api/`: unified production server (`platform-server.mjs`, `start.mjs`, `migrate.mjs`, `billing.mjs`), `Dockerfile`, and `render.yaml`.
+- `web/`: zero-bundler Node ESM web router serving all 4 surfaces (Public Site, Customer Zero-App Portal, Merchant Web Dashboard, Platform Super-Admin Console) plus self-hosted `.woff2` fonts under strict CSP.
+- `scripts/`: `e2e-live.mjs`, `verify-apple-pkpass.mjs`, `make-assets.py`, `check-ci-config.mjs`, `run-tests.mjs`, and `scan.mjs`.
+- `tests/`: unit tests (`142`), web surface tests (`10`), PostgreSQL 16 platform E2E (`12`), PostgreSQL 16 loyalty/auth suites (`50`), and Wallet suites (`25`).
+
+## Live Production Deployment
+
+- Production API, Web Surfaces, and Wallet Server: `https://stampies-api.onrender.com` (Render Singapore, PostgreSQL 16, live Apple Wallet `.pkpass` signing with Pass Type ID `pass.au.fintex.stampies` and certificate `DZV9N9FF2V`)
+- Public Site: `/` (`https://stampies-api.onrender.com/`), `/privacy`, `/terms`, `/support`
+- Customer Zero-App Portal: `/p/:publicCode`, `/card/:passToken`, `/card/:passToken/preferences`
+- Merchant Web Dashboard: `/app` (Overview & Analytics, Pass Studio, Counter QR Kit, Web Stamper, Customers, Billing & AU GST, Team & Settings)
+- Platform Super-Admin Console: `/admin`
+- Native iOS App (TestFlight Build 17, `1.0.0 (17)`, Xcode 26): App Store Connect ID `6837253268`, Bundle ID `au.fintex.stampies`, status `VALID` in `Internal` group
+- Native Android Preview APK (`1.0.0 (2)`): EAS Build `d422475b-f4e4-4350-b787-6f6b31f8dd2f`
 
 ## Design
 
-Orbix style. Dark near-black background. Soft lavender-pink-peach gradient hero card. Huge numerals. Rounded 24 to 28px cards. Stacked cards. Gradient charts. Floating white pill bottom nav with a lavender active tab. Generous spacing. Muted grey secondary text. Soft shadows. Every control has a clear pressed and selected state.
+Counterpress visual system across all 4 web surfaces and the Expo mobile app. Light default ("Counter Paper": `#F5F2EB` stoneware canvas, `#FFFFFF` paper surface, `#141413` obsidian ink, `#154734` Stamp Forest accent, `#C24124` vermilion stamp accent) with true Dark parity ("Roastery Slate": `#111110` canvas, `#191917` surface, `#4EC492` Eucalyptus accent). Self-hosted `Bricolage Grotesque`, `Hanken Grotesk`, and `JetBrains Mono` fonts served locally under strict `font-src 'self'` CSP, authentic Apple Wallet Store Card proportions, WCAG AA/AAA auto-contrasted pass ink, `tabular-nums` financial figures, and 48px touch targets.
 
 ## Setup
 

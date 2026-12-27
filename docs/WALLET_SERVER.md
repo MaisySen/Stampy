@@ -1,6 +1,6 @@
 # Wallet issuance and terminal integration
 
-This module signs Apple and Google loyalty cards on a Node 22 server, not in the app. It does not register issuer accounts, publish an Android or iOS app or enable contactless hardware. The Wallet install screen remains a preview until a live backend is configured.
+This module signs Apple and Google loyalty cards on a Node 22 server, not in the app. Live production runs on Render Singapore at `https://stampies-api.onrender.com` with `STAMPIES_WALLET_*_PEM` inline env materialization (`server/api/start.mjs`), pure-Node `@1x/@2x/@3x` PNG pass artwork (`server/wallet/pass-assets.mjs`), Pass Type ID `pass.au.fintex.stampies` (cert `DZV9N9FF2V`), and PostgreSQL 16 canonical outbox projection (`server/wallet/outbox-worker.mjs`). Google Wallet remains on standby until a dedicated Google Wallet issuer ID and loyalty class are provisioned.
 
 ## Ownership and credentials
 
