@@ -114,20 +114,25 @@ export function SettingsScreen({
     };
   }, [merchant.businessId]);
 
-  const loadTeam = useCallback(async () => {
-    setTeamLoading(true);
-    setTeamMsg(null);
-    try {
-      const res = await apiClient.listTeam(merchant.businessId);
-      setMembers(res.members ?? []);
-    } catch (err) {
-      setTeamMsg(
-        err instanceof ApiError ? err.message : "Could not load team members.",
-      );
-    } finally {
-      setTeamLoading(false);
-    }
-  }, [merchant.businessId]);
+  const loadTeam = useCallback(
+    async (preserveMessage = false) => {
+      setTeamLoading(true);
+      if (!preserveMessage) {
+        setTeamMsg(null);
+      }
+      try {
+        const res = await apiClient.listTeam(merchant.businessId);
+        setMembers(res.members ?? []);
+      } catch (err) {
+        setTeamMsg(
+          err instanceof ApiError ? err.message : "Could not load team members.",
+        );
+      } finally {
+        setTeamLoading(false);
+      }
+    },
+    [merchant.businessId],
+  );
 
   async function handleInviteStaff() {
     if (!inviteEmail.trim().includes("@")) {
@@ -146,7 +151,7 @@ export function SettingsScreen({
           ? `Invite created! Code: ${res.invite.token}`
           : "Invite sent to staff member.",
       );
-      void loadTeam();
+      void loadTeam(true);
     } catch (err) {
       setTeamMsg(
         err instanceof ApiError ? err.message : "Could not invite team member.",
@@ -165,7 +170,7 @@ export function SettingsScreen({
         role: nextRole,
       });
       setTeamMsg(`Updated ${member.name} to ${nextRole}.`);
-      void loadTeam();
+      void loadTeam(true);
     } catch (err) {
       setTeamMsg(
         err instanceof ApiError ? err.message : "Could not update role.",
@@ -183,7 +188,7 @@ export function SettingsScreen({
       await apiClient.updateTeamMember(merchant.businessId, member.id, { pin });
       setPinDrafts((prev) => ({ ...prev, [member.id]: "" }));
       setTeamMsg(`Counter PIN updated for ${member.name}.`);
-      void loadTeam();
+      void loadTeam(true);
     } catch (err) {
       setTeamMsg(
         err instanceof ApiError ? err.message : "Could not set PIN.",
@@ -195,7 +200,7 @@ export function SettingsScreen({
     try {
       await apiClient.revokeTeamMember(merchant.businessId, member.id);
       setTeamMsg(`Revoked access for ${member.name}.`);
-      void loadTeam();
+      void loadTeam(true);
     } catch (err) {
       setTeamMsg(
         err instanceof ApiError ? err.message : "Could not revoke member.",
