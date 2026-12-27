@@ -118,8 +118,8 @@ export function PassBuilderScreen({
       setError("Business name and reward text are required.");
       return;
     }
-    if (target < 2 || target > 20) {
-      setError("Stamp target must be between 2 and 20.");
+    if (target < 4 || target > 12) {
+      setError("Stamp target must be between 4 and 12.");
       return;
     }
     if (!/^#[0-9a-fA-F]{6}$/.test(brandColor.trim())) {

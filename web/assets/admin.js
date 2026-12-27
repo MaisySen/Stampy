@@ -74,10 +74,10 @@
       state.walletHealth = await api("/api/v1/admin/wallet-health");
     } else if (state.tab === "fraud") {
       const res = await api("/api/v1/admin/fraud");
-      state.fraud = Array.isArray(res) ? res : res.alerts || res.events || [];
+      state.fraud = Array.isArray(res) ? res : res.alerts || res.anomalies || res.events || [];
     } else if (state.tab === "dsar") {
       const res = await api("/api/v1/admin/dsar");
-      state.dsar = Array.isArray(res) ? res : res.requests || res.queue || [];
+      state.dsar = Array.isArray(res) ? res : res.requests || res.events || res.queue || [];
     } else if (state.tab === "flags") {
       const [flagsRes, logsRes] = await Promise.all([
         api("/api/v1/admin/feature-flags"),
@@ -165,21 +165,24 @@
                 ${state.merchants.length === 0
                   ? `<tr><td colspan="4" class="muted">No merchants found.</td></tr>`
                   : state.merchants
-                      .map((m) => `
+                      .map((m) => {
+                        const bizKey = m.businessId || m.id;
+                        return `
                         <tr>
-                          <td><strong>${UI.escapeHtml(m.name)}</strong><br><span class="caption">${UI.escapeHtml(m.id)}</span></td>
+                          <td><strong>${UI.escapeHtml(m.name)}</strong><br><span class="caption">${UI.escapeHtml(bizKey)}</span></td>
                           <td><span class="badge ${m.status === "suspended" ? "badge-red" : "badge-green"}">${UI.escapeHtml(m.status || "active")}</span></td>
                           <td>${UI.escapeHtml(m.plan || "trial")}</td>
                           <td>
                             <div class="row">
                               ${m.status === "suspended"
-                                ? `<button type="button" class="btn btn-success btn-sm" data-admin-action="unsuspend" data-biz-id="${UI.escapeHtml(m.id)}">Unsuspend</button>`
-                                : `<button type="button" class="btn btn-danger btn-sm" data-admin-action="suspend" data-biz-id="${UI.escapeHtml(m.id)}">Suspend</button>`}
-                              <button type="button" class="btn btn-secondary btn-sm" data-admin-action="extend-trial" data-biz-id="${UI.escapeHtml(m.id)}">+14d Trial</button>
+                                ? `<button type="button" class="btn btn-success btn-sm" data-admin-action="unsuspend" data-biz-id="${UI.escapeHtml(bizKey)}">Unsuspend</button>`
+                                : `<button type="button" class="btn btn-danger btn-sm" data-admin-action="suspend" data-biz-id="${UI.escapeHtml(bizKey)}">Suspend</button>`}
+                              <button type="button" class="btn btn-secondary btn-sm" data-admin-action="extend-trial" data-biz-id="${UI.escapeHtml(bizKey)}">+14d Trial</button>
                             </div>
                           </td>
                         </tr>
-                      `)
+                      `;
+                      })
                       .join("")}
               </tbody>
             </table>
@@ -191,8 +194,8 @@
 
   function renderWalletHealth() {
     const w = state.walletHealth || {};
-    const certId = w.appleCertSerial || w.certId || "DZV9N9FF2V";
-    const expiry = w.appleCertExpiresAt || w.certExpiresAt || "Check APNs config";
+    const certId = w.appleCertSerial || (w.appleEnabled ? "Loaded" : "Not configured");
+    const expiry = w.appleCertExpiresAt ? UI.formatAuDate(w.appleCertExpiresAt) : (w.appleEnabled ? "Active" : "Not configured");
     return `
       <div class="stack">
         <div>
@@ -202,18 +205,18 @@
         <div class="grid grid-3">
           <div class="card">
             <span class="caption">Apple Pass Type Cert</span>
-            <div class="metric-lg tabular mt-1">${UI.escapeHtml(certId)}</div>
+            <div class="metric-lg tabular mt-1" style="font-size: 1.15rem; word-break: break-all;">${UI.escapeHtml(certId)}</div>
             <p class="caption mt-1 mb-0">Expires: <span class="tabular">${UI.escapeHtml(expiry)}</span></p>
           </div>
           <div class="card">
             <span class="caption">APNs Pending Wakes</span>
-            <div class="metric-lg tabular mt-1">${Number(w.pendingWakes ?? 0)}</div>
-            <p class="caption mt-1 mb-0">Dead wakes: <span class="tabular">${Number(w.deadWakes ?? 0)}</span></p>
+            <div class="metric-lg tabular mt-1">${Number(w.pendingWakes ?? w.appleWakesQueued ?? 0)}</div>
+            <p class="caption mt-1 mb-0">Dead wakes: <span class="tabular">${Number(w.deadWakes ?? w.appleWakesDead ?? 0)}</span> - APNs: ${w.apnsEnabled ? "Active" : "Disabled"}</p>
           </div>
           <div class="card">
-            <span class="caption">Google Wallet</span>
-            <div class="metric-lg mt-1">${w.googleEnabled ? "Enabled" : "Standby"}</div>
-            <p class="caption mt-1 mb-0">Apple Wallet: ${w.appleEnabled !== false ? "Active" : "Disabled"}</p>
+            <span class="caption">Wallet Passes &amp; Outbox</span>
+            <div class="metric-lg tabular mt-1">${Number(w.applePasses ?? 0)}</div>
+            <p class="caption mt-1 mb-0">Apple: ${w.appleEnabled ? "Active" : "Off"} - Google: ${w.googleEnabled ? "Active" : "Standby"} - Outbox: ${Number(w.outboxPending ?? 0)}</p>
           </div>
         </div>
 

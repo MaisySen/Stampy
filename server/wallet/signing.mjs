@@ -58,11 +58,18 @@ export function createAppleSigner({ teamIdentifier, certificatePath, privateKeyP
       p.authenticationToken = appleUpdates.tokenFor(trustedRecord.passId);
     }
     enrichApplePassPayload(p, trustedRecord);
+    if (trustedRecord.voided === true) {
+      p.voided = true;
+    }
     p.barcodes = [p.barcode];
     if (p.expirationDate) p.expirationDate = `${p.expirationDate}T23:59:59` + zonedOffset(p.expirationDate, trustedRecord.timeZone);
     const effectiveArt = art.length > 0
       ? art
-      : Object.entries(generateDefaultPassAssets({ brandColor: program.brandColor })).sort(([a], [b]) => a.localeCompare(b));
+      : Object.entries(generateDefaultPassAssets({
+          brandColor: program.brandColor,
+          stamps,
+          target: program.target,
+        })).sort(([a], [b]) => a.localeCompare(b));
     const contents = [['pass.json', jsonBytes(p)], ...effectiveArt];
     const manifest = jsonBytes(Object.fromEntries(contents.map(([name, data]) => [name, createHash('sha1').update(data).digest('hex')])));
     let cms;

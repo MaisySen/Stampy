@@ -249,12 +249,20 @@ async function main() {
       return `publicCode=${publicCode}`;
     });
 
-    // 4. Public Program & Anonymous Enrollment (Opted-In + Opted-Out)
-    await step("GET /api/v1/public/programs/:publicCode", async () => {
+    // 4. Public Program (SSR + JSON) & Anonymous Enrollment (Opted-In + Opted-Out)
+    await step("GET /p/:publicCode (SSR) & /api/v1/public/programs/:publicCode", async () => {
+      const ssrRes = await request(`/p/${encodeURIComponent(publicCode)}`);
+      assert(ssrRes.status === 200, `SSR enroll expected 200, got ${ssrRes.status}`);
+      assert(ssrRes.text.includes(`Stampies E2E Coffee ${runId.slice(-4)}`), "SSR enroll missing real business name");
+      assert(!ssrRes.text.includes("Loading business..."), "SSR enroll still contains Loading business placeholder");
+
+      const badRes = await request(`/p/nonexistent-code-${runId}`);
+      assert(badRes.status === 404, `unknown publicCode expected 404, got ${badRes.status}`);
+
       const res = await request(`/api/v1/public/programs/${encodeURIComponent(publicCode)}`);
       assert(res.status === 200, `expected 200, got ${res.status}`);
       assert(res.data?.program && res.data?.business?.name, "missing public program/business");
-      return `business=${res.data.business.name}`;
+      return `SSR + JSON verified (business=${res.data.business.name})`;
     });
 
     await step("POST /api/v1/public/programs/:code/enroll (opted-in + opted-out)", async () => {
@@ -286,13 +294,16 @@ async function main() {
       return `enrolled 2 passes`;
     });
 
-    await step("GET /card/:passToken & /api/v1/public/cards/:passToken", async () => {
+    await step("GET /card/:passToken (SSR) & /api/v1/public/cards/:passToken", async () => {
       const htmlRes = await request(`/card/${encodeURIComponent(customer1.passToken)}`);
       assert(htmlRes.status === 200, `card HTML expected 200, got ${htmlRes.status}`);
       assert(
         htmlRes.contentType.includes("text/html"),
         `expected text/html, got ${htmlRes.contentType}`,
       );
+      assert(htmlRes.text.includes("Alice E2E"), "SSR card missing customer name");
+      assert(htmlRes.text.includes("<svg"), "SSR card missing server-rendered QR SVG");
+      assert(!htmlRes.text.includes("Loading QR..."), "SSR card still contains Loading QR placeholder");
 
       const jsonRes = await request(`/api/v1/public/cards/${encodeURIComponent(customer1.passToken)}`);
       assert(jsonRes.status === 200, `public card JSON expected 200, got ${jsonRes.status}`);
@@ -300,7 +311,30 @@ async function main() {
       if (jsonRes.data?.appleGrant?.token) {
         customer1.appleGrant = jsonRes.data.appleGrant;
       }
-      return "HTML + JSON card verified";
+      return "SSR HTML + SVG QR + JSON card verified";
+    });
+
+    await step("GET /api/v1/public/wallet/apple/:grantToken (iOS Safari handoff)", async () => {
+      if (!readyState.appleWallet) {
+        return "skipped (appleWallet=false on server)";
+      }
+      const grantToken = customer1.appleGrant?.token;
+      assert(typeof grantToken === "string" && grantToken.length > 0, "missing appleGrant token");
+      const getRes = await request(`/api/v1/public/wallet/apple/${encodeURIComponent(grantToken)}`, {
+        method: "GET",
+        expectBinary: true,
+      });
+      assert(getRes.status === 200, `GET apple pass expected 200, got ${getRes.status}`);
+      assert(
+        getRes.contentType.includes("application/vnd.apple.pkpass"),
+        `expected pkpass content-type, got ${getRes.contentType}`,
+      );
+      const getBytes = Buffer.from(getRes.binary);
+      assert(getBytes.length > 2000 && getBytes[0] === 0x50 && getBytes[1] === 0x4b, "invalid pkpass zip on GET");
+      // Mint a fresh grant via public cards for the POST /wallet/apple test below.
+      const refreshed = await request(`/api/v1/public/cards/${encodeURIComponent(customer1.passToken)}`);
+      customer1.appleGrant = refreshed.data?.appleGrant;
+      return `valid GET pkpass (${getBytes.length} bytes)`;
     });
 
     await step("POST /wallet/apple", async () => {

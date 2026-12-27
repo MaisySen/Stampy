@@ -1,6 +1,7 @@
 // Production entrypoint for the unified Stampies API + Web + Wallet server.
 // Reads secrets and configuration strictly from environment variables.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { X509Certificate } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -94,9 +95,19 @@ export function loadPlatformConfig(env = process.env) {
   const rootPath = pemFiles.paths.STAMPIES_WALLET_ROOT_PATH;
 
   let apple = null;
+  let appleCertSerial = null;
+  let appleCertExpiresAt = null;
+  const apnsEnabled = env.STAMPIES_WALLET_APNS_ENABLED === 'true';
   if (teamId && certPath && keyPath && intermediatePath && rootPath && env.STAMPIES_WALLET_ROOT_KEY) {
+    try {
+      const certObj = new X509Certificate(readFileSync(certPath));
+      appleCertSerial = certObj.serialNumber || null;
+      appleCertExpiresAt = certObj.validTo ? new Date(certObj.validTo).toISOString() : null;
+    } catch {
+      // Cert validation will surface in createAppleSigner if invalid.
+    }
     const rootKey = Buffer.from(env.STAMPIES_WALLET_ROOT_KEY, 'base64url');
-    const push = env.STAMPIES_WALLET_APNS_ENABLED === 'true'
+    const push = apnsEnabled
       ? createAppleWalletPushSender({
           teamIdentifier: teamId,
           certificatePath: certPath,
@@ -108,6 +119,9 @@ export function loadPlatformConfig(env = process.env) {
     apple = {
       rootKey,
       push,
+      certSerial: appleCertSerial,
+      certExpiresAt: appleCertExpiresAt,
+      apnsEnabled,
       makeSigner: (appleUpdates) => createAppleSigner({
         teamIdentifier: teamId,
         certificatePath: certPath,
@@ -138,6 +152,11 @@ export function loadPlatformConfig(env = process.env) {
     webhookSecret: env.STAMPIES_STRIPE_WEBHOOK_SECRET || '',
   };
 
+  const adminEmails = String(env.STAMPIES_ADMIN_EMAILS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
   return Object.freeze({
     port,
     host,
@@ -151,6 +170,7 @@ export function loadPlatformConfig(env = process.env) {
       google: google || undefined,
     },
     stripe,
+    adminEmails,
     autoMigrate: env.STAMPIES_AUTO_MIGRATE === 'true',
     outboxIntervalMs: Number(env.STAMPIES_WALLET_OUTBOX_INTERVAL_MS || 5000),
     cleanup: pemFiles.cleanup,
@@ -180,6 +200,7 @@ async function main() {
     oidc: config.oidc,
     wallet: config.wallet,
     stripe: config.stripe,
+    adminEmails: config.adminEmails,
     log: (msg) => console.log(msg),
   });
 

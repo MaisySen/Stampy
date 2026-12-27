@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { Script } from "node:vm";
 import { createWebRouter } from "../web/router.mjs";
 import { escapeHtml } from "../web/layout.mjs";
+import { renderCardPage, renderEnrollPage, renderPortalNotFoundPage } from "../web/pages/portal.mjs";
 
 const router = createWebRouter({
   origin: "https://stampies.au",
@@ -85,7 +86,7 @@ test("Customer portal GET /card/:passToken and /card/:passToken/preferences rend
   const cardHtml = await cardRes.text();
   assert.match(cardHtml, /id="card-qr"/);
   assert.match(cardHtml, /Copy Wi-Fi Password/);
-  assert.match(cardHtml, /Re-add to Apple Wallet/);
+  assert.match(cardHtml, /Add to Apple Wallet/);
   assert.match(cardHtml, /Refresh Balance/);
   assert.match(cardHtml, /href="\/card\/tok_abc123\/preferences"/);
 
@@ -186,8 +187,50 @@ test("All static JS assets serve cleanly and path traversal returns null", async
   }
 
   const adminJs = await (await router(new Request("https://stampies.au/assets/admin.js"))).text();
-  assert.match(adminJs, /DZV9N9FF2V/);
+  assert.match(adminJs, /appleCertSerial/);
+  assert.match(adminJs, /apnsEnabled/);
   assert.match(adminJs, /cleanup-dead-wakes/);
+
+  const ssrEnroll = renderEnrollPage({
+    publicCode: "abc12345",
+    apiBase: "https://stampies.au",
+    initialData: {
+      business: { name: "Byron Espresso Bar", category: "Cafe" },
+      program: { rewardText: "Free Oat Flat White", target: 8, brandColor: "#154734" },
+    },
+  });
+  assert.match(ssrEnroll, /Byron Espresso Bar/);
+  assert.match(ssrEnroll, /Free Oat Flat White/);
+  assert.doesNotMatch(ssrEnroll, /Loading business\.\.\./);
+
+  const ssrCard = renderCardPage({
+    passToken: "tok_abcdef1234567890",
+    apiBase: "https://stampies.au",
+    initialData: {
+      card: {
+        businessName: "Byron Espresso Bar",
+        customerName: "Sam",
+        rewardText: "Free Oat Flat White",
+        balance: 3,
+        target: 8,
+        passId: "stp_0123456789abcdef0123456789abcdef",
+        brandColor: "#154734",
+        wifiSsid: "ByronGuest",
+        wifiPassword: "roast",
+        menuUrl: "https://byron.example.com/menu",
+      },
+      appleGrant: { token: "a".repeat(48) },
+    },
+    qrSvg: '<svg viewBox="0 0 29 29"></svg>',
+  });
+  assert.match(ssrCard, /Byron Espresso Bar/);
+  assert.match(ssrCard, /3 \/ 8/);
+  assert.match(ssrCard, /\/api\/v1\/public\/wallet\/apple\//);
+  assert.match(ssrCard, /ByronGuest/);
+  assert.doesNotMatch(ssrCard, /Loading QR\.\.\./);
+
+  const notFound = renderPortalNotFoundPage({ apiBase: "https://stampies.au" });
+  assert.match(notFound, /Loyalty card unavailable/);
 
   const traversal = await router(new Request("https://stampies.au/assets/../router.mjs"));
   assert.equal(traversal, null);

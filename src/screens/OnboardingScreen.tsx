@@ -125,8 +125,8 @@ export function OnboardingScreen({
       if (rewardText.trim().length < 2) {
         return "Enter the reward customers earn when the card is full.";
       }
-      if (target < 2 || target > 20) {
-        return "Stamp target must be between 2 and 20.";
+      if (target < 4 || target > 12) {
+        return "Stamp target must be between 4 and 12.";
       }
     }
     if (current === 4) {

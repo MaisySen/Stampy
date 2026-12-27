@@ -92,6 +92,7 @@ export const MIGRATIONS = Object.freeze([
   { version: 'loyalty-provision-runtime', path: '../loyalty/postgres/provision-loyalty-runtime.sql' },
   { version: 'loyalty-002-transactional-authority', path: '../loyalty/postgres/002-transactional-authority.sql' },
   { version: 'loyalty-003-program-design-campaigns-audit', path: '../loyalty/postgres/003-program-design-campaigns-audit.sql' },
+  { version: 'loyalty-004-program-wifi-expiry-portal', path: '../loyalty/postgres/004-program-wifi-expiry-portal.sql' },
   { version: 'wallet-001-issue-grants', path: '../wallet/postgres/001-issue-grants.sql' },
   { version: 'wallet-002-apple-updates', path: '../wallet/postgres/002-apple-updates.sql' },
   { version: 'wallet-003-apple-wake-retries', path: '../wallet/postgres/003-apple-wake-retries.sql' },

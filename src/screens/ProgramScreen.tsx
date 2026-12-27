@@ -116,12 +116,15 @@ export function ProgramScreen({
     }
   }
 
+  const isPublished =
+    program.status === "active" || program.status === "published";
+
   async function handleTogglePublish() {
     if (!program) return;
     setFeedback(null);
     setTogglingStatus(true);
     try {
-      if (program.status === "published") {
+      if (isPublished) {
         const res = await apiClient.updateProgram(
           merchant.businessId,
           program.id,
@@ -181,12 +184,11 @@ export function ProgramScreen({
     }
   }
 
-  const statusColor =
-    program.status === "published"
-      ? theme.colors.green
-      : program.status === "paused"
-        ? theme.colors.peach
-        : theme.colors.muted;
+  const statusColor = isPublished
+    ? theme.colors.green
+    : program.status === "paused"
+      ? theme.colors.peach
+      : theme.colors.muted;
 
   return (
     <View style={styles.root}>

@@ -1,9 +1,103 @@
-import { escapeAttr, escapeHtml, renderPage } from "../layout.mjs";
+import { escapeAttr, escapeHtml, renderPage, sanitizeHexColor } from "../layout.mjs";
 
 const APPLE_WALLET_ICON = `<svg width="18" height="14" viewBox="0 0 22 16" fill="none" aria-hidden="true"><rect x="1" y="1" width="20" height="14" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M1 5.5h20" stroke="currentColor" stroke-width="1.4"/><path d="M1 8.5h6.5a3.5 3.5 0 0 0 7 0H21" stroke="currentColor" stroke-width="1.4"/></svg>`;
+const STAMP_CHECK_SVG = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M5.2 10.4l3.1 3.1 6.5-7" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-export function renderEnrollPage({ publicCode, apiBase = "" } = {}) {
+function pickInkHex(bgHex) {
+  const clean = sanitizeHexColor(bgHex, "#154734").slice(1);
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const ch = (v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const lum = 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+  const darkRatio = (Math.max(lum, 0.007) + 0.05) / (Math.min(lum, 0.007) + 0.05);
+  const lightRatio = (Math.max(lum, 1) + 0.05) / (Math.min(lum, 1) + 0.05);
+  return lightRatio >= darkRatio ? "#FFFFFF" : "#141413";
+}
+
+function renderStampDotsHtml(balance, target) {
+  const total = Math.max(1, Math.min(20, Number(target) || 8));
+  const filled = Math.max(0, Math.min(total, Number(balance) || 0));
+  let out = "";
+  for (let i = 1; i <= total; i += 1) {
+    const isFilled = i <= filled;
+    out += `<div class="pass-stamp-dot${isFilled ? " is-filled" : ""}"><span>${isFilled ? STAMP_CHECK_SVG : i}</span></div>`;
+  }
+  return out;
+}
+
+function normalizeStateMeta(state, rewardAvailable) {
+  const raw = String(state || "").toLowerCase();
+  if (raw === "expired" || raw === "voided" || raw === "blocked") {
+    return {
+      label: raw === "blocked" ? "Voided" : "Expired",
+      banner: "This pass has expired or been voided. Contact the business for help.",
+      tone: "alert-error",
+    };
+  }
+  if (raw === "redeemed") {
+    return {
+      label: "Redeemed",
+      banner: "Reward redeemed! Collect your next stamp to start a fresh card.",
+      tone: "alert-success",
+    };
+  }
+  if (raw === "reward_ready" || raw === "reward-ready" || raw === "reward-earned" || rewardAvailable) {
+    return {
+      label: "Reward Ready",
+      banner: "Reward unlocked! Show this QR code at the counter to redeem.",
+      tone: "alert-success",
+    };
+  }
+  return { label: "Active", banner: "", tone: "" };
+}
+
+export function renderPortalNotFoundPage({
+  title = "Loyalty Card Unavailable - Stampies",
+  heading = "Loyalty card unavailable",
+  message = "This loyalty program or customer pass could not be found, has not been published yet, or has been removed.",
+  apiBase = "",
+} = {}) {
+  const bodyHtml = `
+    <section class="container container-portal">
+      <div class="card" style="text-align: center; padding: 32px 24px;">
+        <h1 class="page-title">${escapeHtml(heading)}</h1>
+        <p class="muted mt-1">${escapeHtml(message)}</p>
+        <div class="row mt-3" style="justify-content: center;">
+          <a class="btn btn-primary" href="/">About Stampies</a>
+          <a class="btn btn-secondary" href="/support">Get Help</a>
+        </div>
+      </div>
+    </section>
+  `;
+
+  return renderPage({
+    title,
+    description: message,
+    surface: "portal",
+    apiBase,
+    hideChrome: true,
+    bodyHtml,
+  });
+}
+
+export function renderEnrollPage({ publicCode, apiBase = "", initialData = null } = {}) {
   const safeCode = escapeHtml(publicCode);
+  const ssrProgram = initialData?.program || null;
+  const ssrBusiness = initialData?.business || null;
+  const bg = sanitizeHexColor(ssrProgram?.brandColor, "#154734");
+  const ink = pickInkHex(bg);
+  const target = Number(ssrProgram?.target) || 8;
+  const businessName = ssrBusiness?.name || "Stampies Loyalty";
+  const category = ssrBusiness?.category || "Loyalty Card";
+  const rewardText = ssrProgram?.rewardText || "Loyalty Reward";
+  const pageTitle = ssrBusiness?.name
+    ? `${ssrBusiness.name} - Join Loyalty Program - Stampies`
+    : "Join Loyalty Program - Stampies";
+  const pageDesc = ssrBusiness?.name
+    ? `Join ${ssrBusiness.name} on Stampies (${target} stamps for ${rewardText}). Zero app download.`
+    : "Join this digital loyalty stamp card with zero app download.";
+
   const bodyHtml = `
     <section class="container container-portal">
       <div id="inapp-banner" class="alert alert-warn hidden" role="status">
@@ -17,26 +111,26 @@ export function renderEnrollPage({ publicCode, apiBase = "" } = {}) {
       <div id="portal-error" class="alert alert-error hidden" role="alert"></div>
 
       <div class="pass-stage">
-        <div class="pass-card" id="enroll-card-preview" style="--brand-color: #154734; --brand-ink: #FFFFFF;">
+        <div class="pass-card" id="enroll-card-preview" style="--brand-color: ${escapeAttr(bg)}; --brand-ink: ${escapeAttr(ink)};">
           <div class="pass-card-header">
             <div>
-              <div class="pass-merchant-name" id="enroll-business-name">Loading business...</div>
-              <span class="pass-field-label" id="enroll-category">Loyalty Card</span>
+              <div class="pass-merchant-name" id="enroll-business-name">${escapeHtml(businessName)}</div>
+              <span class="pass-field-label" id="enroll-category">${escapeHtml(category)}</span>
             </div>
             <div class="pass-header-metric">
               <span class="pass-field-label">Stamps</span>
-              <span class="pass-field-value tabular" id="enroll-target-badge">0 / 8</span>
+              <span class="pass-field-value tabular" id="enroll-target-badge">0 / ${target}</span>
             </div>
           </div>
 
           <div class="pass-stamp-strip">
-            <div class="pass-stamp-grid" id="enroll-stamp-grid" aria-hidden="true"></div>
+            <div class="pass-stamp-grid" id="enroll-stamp-grid" aria-hidden="true">${renderStampDotsHtml(0, target)}</div>
           </div>
 
           <div class="pass-fields-row mb-0">
             <div>
               <span class="pass-field-label">Reward</span>
-              <span class="pass-field-value" id="enroll-reward-text">Loyalty Reward</span>
+              <span class="pass-field-value" id="enroll-reward-text">${escapeHtml(rewardText)}</span>
             </div>
             <div style="text-align: right;">
               <span class="pass-field-label">Format</span>
@@ -112,10 +206,10 @@ export function renderEnrollPage({ publicCode, apiBase = "" } = {}) {
           <div class="alert alert-success mb-0">
             <strong>Your card is ready.</strong> Save it to your phone wallet or open your live web pass.
           </div>
-          <button type="button" class="btn btn-wallet-apple btn-block hidden" id="btn-apple-wallet">
+          <a class="btn btn-wallet-apple btn-block hidden" id="btn-apple-wallet" href="#">
             ${APPLE_WALLET_ICON}
             <span>Add to Apple Wallet</span>
-          </button>
+          </a>
           <button type="button" class="btn btn-secondary btn-block hidden" id="btn-google-wallet">
             Add to Google Wallet
           </button>
@@ -130,19 +224,51 @@ export function renderEnrollPage({ publicCode, apiBase = "" } = {}) {
   `;
 
   return renderPage({
-    title: "Join Loyalty Program - Stampies",
-    description: "Join this digital loyalty stamp card with zero app download.",
+    title: pageTitle,
+    description: pageDesc,
     surface: "portal",
     apiBase,
-    config: { portalView: "enroll", publicCode },
+    config: {
+      portalView: "enroll",
+      publicCode,
+      ssrHydrated: Boolean(ssrProgram),
+    },
     hideChrome: true,
     bodyHtml,
     scripts: ["/assets/qr.js", "/assets/portal.js"],
   });
 }
 
-export function renderCardPage({ passToken, apiBase = "" } = {}) {
+export function renderCardPage({ passToken, apiBase = "", initialData = null, qrSvg = "" } = {}) {
   const safePrefHref = `/card/${encodeURIComponent(passToken)}/preferences`;
+  const card = initialData?.card || null;
+  const appleGrant = initialData?.appleGrant || null;
+  const googleGrant = initialData?.googleGrant || null;
+  const bg = sanitizeHexColor(card?.brandColor, "#154734");
+  const ink = pickInkHex(bg);
+  const target = Number(card?.target) || 8;
+  const balance = Number(card?.balance) || 0;
+  const businessName = card?.businessName || "Stampies Card";
+  const customerName = card?.customerName || "Member Pass";
+  const rewardText = card?.rewardText || "Loyalty Card";
+  const passId = card?.passId || passToken;
+  const st = normalizeStateMeta(card?.state, card?.rewardAvailable || balance >= target);
+
+  const links = [];
+  if (card?.menuUrl && /^https?:\/\//i.test(card.menuUrl)) {
+    links.push({ label: "Menu", url: card.menuUrl });
+  }
+  if (card?.feedbackUrl && /^https?:\/\//i.test(card.feedbackUrl)) {
+    links.push({ label: "Feedback", url: card.feedbackUrl });
+  }
+  if (card?.customLinkUrl && /^https?:\/\//i.test(card.customLinkUrl)) {
+    links.push({ label: card.customLinkLabel || "Website", url: card.customLinkUrl });
+  }
+
+  const appleHref = appleGrant?.token
+    ? `/api/v1/public/wallet/apple/${encodeURIComponent(appleGrant.token)}`
+    : "#";
+
   const bodyHtml = `
     <section class="container container-portal">
       <div id="inapp-banner" class="alert alert-warn hidden" role="status">
@@ -155,66 +281,70 @@ export function renderCardPage({ passToken, apiBase = "" } = {}) {
       <div id="portal-error" class="alert alert-error hidden" role="alert"></div>
 
       <div class="pass-stage">
-        <div class="pass-card" id="live-pass-card" style="--brand-color: #154734; --brand-ink: #FFFFFF;">
+        <div class="pass-card" id="live-pass-card" style="--brand-color: ${escapeAttr(bg)}; --brand-ink: ${escapeAttr(ink)};">
           <div class="pass-card-header">
             <div>
-              <div class="pass-merchant-name" id="card-business-name">Loading...</div>
-              <span class="pass-field-label" id="card-customer-name">Member Pass</span>
+              <div class="pass-merchant-name" id="card-business-name">${escapeHtml(businessName)}</div>
+              <span class="pass-field-label" id="card-customer-name">${escapeHtml(customerName)}</span>
             </div>
             <div class="pass-header-metric">
               <span class="pass-field-label">Stamps</span>
-              <span class="pass-field-value tabular" id="card-balance">0 / 8</span>
+              <span class="pass-field-value tabular" id="card-balance">${balance} / ${target}</span>
             </div>
           </div>
 
           <div class="pass-stamp-strip">
-            <div class="pass-stamp-grid" id="card-stamp-grid" aria-label="Stamp progress"></div>
+            <div class="pass-stamp-grid" id="card-stamp-grid" aria-label="Stamp progress">${renderStampDotsHtml(balance, target)}</div>
           </div>
 
           <div class="pass-fields-row">
             <div>
               <span class="pass-field-label">Reward</span>
-              <span class="pass-field-value" id="card-reward-text">Loyalty Card</span>
+              <span class="pass-field-value" id="card-reward-text">${escapeHtml(rewardText)}</span>
             </div>
             <div style="text-align: right;">
               <span class="pass-field-label">Status</span>
-              <span class="pass-field-value" id="card-state-badge">Active</span>
+              <span class="pass-field-value" id="card-state-badge">${escapeHtml(st.label)}</span>
             </div>
           </div>
 
           <div class="pass-barcode-foot">
             <div class="qr-frame">
-              <div class="pass-qr-box" id="card-qr"></div>
-              <span class="pass-serial" id="card-pass-id">Loading QR...</span>
+              <div class="pass-qr-box" id="card-qr">${qrSvg}</div>
+              <span class="pass-serial" id="card-pass-id">${escapeHtml(passId)}</span>
             </div>
           </div>
         </div>
       </div>
 
-      <div id="card-state-banner" class="alert mt-3 hidden" role="status"></div>
+      <div id="card-state-banner" class="alert mt-3 ${st.banner ? escapeAttr(st.tone) : "hidden"}" role="status">${escapeHtml(st.banner)}</div>
 
       <div class="card mt-3">
         <div class="stack">
           <div class="grid grid-2">
             <button type="button" class="btn btn-primary" id="card-refresh">Refresh Balance</button>
-            <button type="button" class="btn btn-wallet-apple hidden" id="card-apple-wallet">
+            <a class="btn btn-wallet-apple${appleGrant?.token ? "" : " hidden"}" id="card-apple-wallet" href="${escapeAttr(appleHref)}">
               ${APPLE_WALLET_ICON}
-              <span>Re-add to Apple Wallet</span>
-            </button>
-            <button type="button" class="btn btn-secondary hidden" id="card-google-wallet">Add to Google Wallet</button>
+              <span>Add to Apple Wallet</span>
+            </a>
+            <button type="button" class="btn btn-secondary${googleGrant?.token ? "" : " hidden"}" id="card-google-wallet">Add to Google Wallet</button>
           </div>
 
-          <div id="card-wifi-box" class="card-inner hidden">
+          <div id="card-wifi-box" class="card-inner${card?.wifiSsid || card?.wifiPassword ? "" : " hidden"}">
             <div class="row-between">
               <div>
                 <div class="caption">In-Store Wi-Fi</div>
-                <strong id="card-wifi-ssid"></strong>
+                <strong id="card-wifi-ssid">${escapeHtml(card?.wifiSsid || "Guest Wi-Fi")}</strong>
               </div>
-              <button type="button" class="btn btn-secondary btn-sm" id="card-copy-wifi">Copy Wi-Fi Password</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="card-copy-wifi" data-wifi-pass="${escapeAttr(card?.wifiPassword || "")}">Copy Wi-Fi Password</button>
             </div>
           </div>
 
-          <div id="card-links-box" class="row hidden"></div>
+          <div id="card-links-box" class="row${links.length > 0 ? "" : " hidden"}">
+            ${links
+              .map((l) => `<a class="btn btn-secondary btn-sm" href="${escapeAttr(l.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.label)}</a>`)
+              .join("")}
+          </div>
 
           <a class="btn btn-ghost btn-block" href="${escapeAttr(safePrefHref)}">
             Manage Preferences &amp; Privacy
@@ -225,19 +355,39 @@ export function renderCardPage({ passToken, apiBase = "" } = {}) {
   `;
 
   return renderPage({
-    title: "Your Digital Loyalty Card - Stampies",
+    title: card?.businessName
+      ? `${card.businessName} - Your Digital Loyalty Card - Stampies`
+      : "Your Digital Loyalty Card - Stampies",
     description: "Live Stampies digital loyalty card.",
     surface: "portal",
     apiBase,
-    config: { portalView: "card", passToken },
+    config: {
+      portalView: "card",
+      passToken,
+      ssrHydrated: Boolean(card),
+      hasQrSvg: Boolean(qrSvg),
+      appleGrantToken: appleGrant?.token || "",
+      googleGrantToken: googleGrant?.token || "",
+    },
     hideChrome: true,
     bodyHtml,
     scripts: ["/assets/qr.js", "/assets/portal.js"],
   });
 }
 
-export function renderPreferencesPage({ passToken, apiBase = "" } = {}) {
+export function renderPreferencesPage({ passToken, apiBase = "", initialData = null } = {}) {
   const safeCardHref = `/card/${encodeURIComponent(passToken)}`;
+  const prefs = initialData || null;
+  const bizLabel = prefs?.businessName
+    ? `Loyalty card for ${prefs.businessName}`
+    : "Manage your loyalty card preferences";
+  const bdayDay = Number(prefs?.birthdayDay || 0);
+  const bdayMonth = Number(prefs?.birthdayMonth || 0);
+  const months = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+
   const bodyHtml = `
     <section class="container container-portal">
       <div id="portal-error" class="alert alert-error hidden" role="alert"></div>
@@ -248,7 +398,7 @@ export function renderPreferencesPage({ passToken, apiBase = "" } = {}) {
           <h1 class="page-title mb-0" style="font-size: 1.45rem;">Card Preferences</h1>
           <a class="btn btn-secondary btn-sm" href="${escapeAttr(safeCardHref)}">Back to Card</a>
         </div>
-        <p class="small muted mt-1" id="pref-business-label">Loading business details...</p>
+        <p class="small muted mt-1" id="pref-business-label">${escapeHtml(bizLabel)}</p>
 
         <div class="card-inner mt-2">
           <div class="row-between">
@@ -265,7 +415,7 @@ export function renderPreferencesPage({ passToken, apiBase = "" } = {}) {
         <form id="pref-form" class="mt-3" novalidate>
           <div class="field">
             <label for="pref-name">First name</label>
-            <input id="pref-name" class="input" type="text" maxlength="60">
+            <input id="pref-name" class="input" type="text" maxlength="60" value="${escapeAttr(prefs?.customerName || "")}">
           </div>
 
           <div class="grid grid-2">
@@ -273,31 +423,20 @@ export function renderPreferencesPage({ passToken, apiBase = "" } = {}) {
               <label for="pref-bday-day">Birthday day</label>
               <select id="pref-bday-day" class="select">
                 <option value="">Not set</option>
-                ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}
+                ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${bdayDay === i + 1 ? " selected" : ""}>${i + 1}</option>`).join("")}
               </select>
             </div>
             <div class="field">
               <label for="pref-bday-month">Birthday month</label>
               <select id="pref-bday-month" class="select">
                 <option value="">Not set</option>
-                <option value="1">January</option>
-                <option value="2">February</option>
-                <option value="3">March</option>
-                <option value="4">April</option>
-                <option value="5">May</option>
-                <option value="6">June</option>
-                <option value="7">July</option>
-                <option value="8">August</option>
-                <option value="9">September</option>
-                <option value="10">October</option>
-                <option value="11">November</option>
-                <option value="12">December</option>
+                ${months.map((m, idx) => `<option value="${idx + 1}"${bdayMonth === idx + 1 ? " selected" : ""}>${m}</option>`).join("")}
               </select>
             </div>
           </div>
 
           <label class="checkbox-row" for="pref-marketing">
-            <input id="pref-marketing" type="checkbox">
+            <input id="pref-marketing" type="checkbox"${prefs?.marketingOptIn ? " checked" : ""}>
             <span class="small">
               <strong>Receive birthday &amp; marketing offers</strong>
               (Uncheck to opt out of all promotional messages.)
@@ -327,7 +466,11 @@ export function renderPreferencesPage({ passToken, apiBase = "" } = {}) {
     description: "Manage marketing consent, birthday, or delete your Stampies digital loyalty card.",
     surface: "portal",
     apiBase,
-    config: { portalView: "preferences", passToken },
+    config: {
+      portalView: "preferences",
+      passToken,
+      ssrHydrated: Boolean(prefs),
+    },
     hideChrome: true,
     bodyHtml,
     scripts: ["/assets/portal.js"],

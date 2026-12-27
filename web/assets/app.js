@@ -3,6 +3,10 @@
   const UI = window.StampiesUI;
   const AUTH_KEY = "stampies.merchant.session";
 
+  const invitePathMatch = window.location.pathname.match(/^\/app\/invite\/([A-Za-z0-9_-]{16,128})\/?$/);
+  const resetQueryToken = new URLSearchParams(window.location.search).get("token") || "";
+  const isResetPath = /^\/app\/reset-password\/?$/.test(window.location.pathname);
+
   const state = {
     session: null,
     user: null,
@@ -11,7 +15,15 @@
     activeBusinessId: null,
     detail: null,
     tab: "overview",
-    authMode: new URLSearchParams(window.location.search).get("mode") === "signup" ? "signup" : "login",
+    inviteTokenFromUrl: invitePathMatch ? invitePathMatch[1] : "",
+    resetTokenFromUrl: isResetPath ? resetQueryToken : "",
+    authMode: invitePathMatch
+      ? "invite"
+      : isResetPath
+        ? "reset"
+        : new URLSearchParams(window.location.search).get("mode") === "signup"
+          ? "signup"
+          : "login",
     wizardStep: 1,
     wizard: {
       name: "",
@@ -35,12 +47,16 @@
     stamperPass: null,
     cameraStream: null,
     customers: [],
+    customerDetail: null,
+    campaigns: [],
     customerFilter: "all",
     customerQuery: "",
     billing: null,
     billingInterval: "month",
     billingLocations: 1,
     team: [],
+    pendingInvites: [],
+    lastCreatedInvite: null,
     auditLogs: [],
     notice: null,
     error: null,
@@ -151,8 +167,12 @@
       filter: state.customerFilter,
       q: state.customerQuery,
     });
-    const res = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/customers?${qs}`);
-    state.customers = Array.isArray(res) ? res : (res && res.customers) || [];
+    const [custRes, campRes] = await Promise.all([
+      api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/customers?${qs}`),
+      api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/campaigns`).catch(() => ({ campaigns: [] })),
+    ]);
+    state.customers = Array.isArray(custRes) ? custRes : (custRes && custRes.customers) || [];
+    state.campaigns = Array.isArray(campRes) ? campRes : (campRes && campRes.campaigns) || [];
   }
 
   async function loadBilling() {
@@ -164,10 +184,11 @@
   async function loadSettings() {
     if (!state.activeBusinessId) return;
     const [teamRes, auditRes] = await Promise.all([
-      api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/team`).catch(() => ({ team: [] })),
+      api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/team`).catch(() => ({ members: [], invites: [] })),
       api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/audit-logs?limit=50`).catch(() => ({ logs: [] })),
     ]);
     state.team = Array.isArray(teamRes) ? teamRes : teamRes.team || teamRes.members || [];
+    state.pendingInvites = Array.isArray(teamRes?.invites) ? teamRes.invites : [];
     state.auditLogs = Array.isArray(auditRes) ? auditRes : auditRes.logs || auditRes.auditLogs || [];
   }
 
@@ -184,9 +205,18 @@
 
   function renderAuthView() {
     const mode = state.authMode;
+    const title = mode === "signup"
+      ? "Start your 1-month free trial"
+      : mode === "forgot"
+        ? "Reset password"
+        : mode === "reset"
+          ? "Set a new password"
+          : mode === "invite"
+            ? "Accept staff invitation"
+            : "Sign in to your workspace";
     return `
       <div class="card" style="max-width: 460px; margin: 16px auto;">
-        <h1 class="page-title">${mode === "signup" ? "Start your 1-month free trial" : mode === "forgot" ? "Reset password" : "Sign in to your workspace"}</h1>
+        <h1 class="page-title">${title}</h1>
         ${renderBannerHtml()}
 
         ${mode === "login" ? `
@@ -203,6 +233,7 @@
           </form>
           <div class="row-between mt-2">
             <button type="button" class="btn btn-ghost btn-sm" data-auth-mode="signup">Create Account</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-auth-mode="invite">Have a Staff Invite?</button>
             <button type="button" class="btn btn-ghost btn-sm" data-auth-mode="forgot">Forgot Password?</button>
           </div>
         ` : ""}
@@ -238,7 +269,54 @@
               <label for="forgot-email">Account email</label>
               <input id="forgot-email" class="input" type="email" required autocomplete="email">
             </div>
-            <button type="submit" class="btn btn-primary btn-block">Send Reset Link</button>
+            <button type="submit" class="btn btn-primary btn-block">Request Reset Token</button>
+          </form>
+          <div class="row-between mt-2">
+            <button type="button" class="btn btn-ghost btn-sm" data-auth-mode="login">Back to Sign In</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-auth-mode="reset">I have a reset token</button>
+          </div>
+        ` : ""}
+
+        ${mode === "reset" ? `
+          <form id="auth-reset-form" class="mt-2">
+            <div class="field">
+              <label for="reset-token">Reset token</label>
+              <input id="reset-token" class="input mono" type="text" required value="${UI.escapeHtml(state.resetTokenFromUrl)}" placeholder="Paste your reset token">
+            </div>
+            <div class="field">
+              <label for="reset-password">New password (min 8 characters)</label>
+              <input id="reset-password" class="input" type="password" minlength="8" required autocomplete="new-password">
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Update Password</button>
+          </form>
+          <div class="mt-2">
+            <button type="button" class="btn btn-ghost btn-sm" data-auth-mode="login">Back to Sign In</button>
+          </div>
+        ` : ""}
+
+        ${mode === "invite" ? `
+          <form id="auth-invite-form" class="mt-2">
+            <div class="field">
+              <label for="inv-token">Invite code</label>
+              <input id="inv-token" class="input mono" type="text" required value="${UI.escapeHtml(state.inviteTokenFromUrl)}" placeholder="Paste invite token from your manager">
+            </div>
+            <div class="field">
+              <label for="inv-name">Your full name</label>
+              <input id="inv-name" class="input" type="text" required autocomplete="name">
+            </div>
+            <div class="field">
+              <label for="inv-email">Work email</label>
+              <input id="inv-email" class="input" type="email" required autocomplete="email">
+            </div>
+            <div class="field">
+              <label for="inv-password">Create password (min 8 characters)</label>
+              <input id="inv-password" class="input" type="password" minlength="8" required autocomplete="new-password">
+            </div>
+            <div class="field">
+              <label for="inv-pin">Optional 4-6 digit Counter PIN</label>
+              <input id="inv-pin" class="input tabular" type="password" inputmode="numeric" maxlength="6" placeholder="e.g. 1234">
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Join Team</button>
           </form>
           <div class="mt-2">
             <button type="button" class="btn btn-ghost btn-sm" data-auth-mode="login">Back to Sign In</button>
@@ -305,8 +383,8 @@
             </div>
             <div class="grid grid-3">
               <div class="field">
-                <label for="wiz-target">Stamps target</label>
-                <input id="wiz-target" class="input tabular" type="number" min="2" max="20" required value="${w.target}">
+                <label for="wiz-target">Stamps target (4-12)</label>
+                <input id="wiz-target" class="input tabular" type="number" min="4" max="12" required value="${w.target}">
               </div>
               <div class="field">
                 <label for="wiz-daily">Daily limit</label>
@@ -470,8 +548,8 @@
             </div>
             <div class="grid grid-2">
               <div class="field">
-                <label for="studio-target">Stamp target</label>
-                <input id="studio-target" class="input tabular" type="number" min="2" max="20" value="${Number(program.target || 8)}">
+                <label for="studio-target">Stamp target (4-12)</label>
+                <input id="studio-target" class="input tabular" type="number" min="4" max="12" value="${Number(program.target || 8)}">
               </div>
               <div class="field">
                 <label for="studio-color">Brand colour</label>
@@ -486,23 +564,82 @@
                   .join("")}
               </div>
             </div>
-            <div class="field">
-              <label for="studio-cover">Cover style</label>
-              <select id="studio-cover" class="select">
-                ${["classic", "minimal", "bold", "editorial", "forest"]
-                  .map((s) => `<option value="${s}" ${(program.coverStyle || "classic") === s ? "selected" : ""}>${s}</option>`)
-                  .join("")}
-              </select>
+            <div class="grid grid-3">
+              <div class="field">
+                <label for="studio-cover">Cover style</label>
+                <select id="studio-cover" class="select">
+                  ${["classic", "minimal", "bold", "editorial", "forest"]
+                    .map((s) => `<option value="${s}" ${(program.coverStyle || "classic") === s ? "selected" : ""}>${s}</option>`)
+                    .join("")}
+                </select>
+              </div>
+              <div class="field">
+                <label for="studio-daily">Daily limit</label>
+                <input id="studio-daily" class="input tabular" type="number" min="1" max="20" value="${Number(program.dailyLimit || 1)}">
+              </div>
+              <div class="field">
+                <label for="studio-cooldown">Cooldown (sec)</label>
+                <input id="studio-cooldown" class="input tabular" type="number" min="0" max="86400" value="${Number(program.cooldownSeconds ?? 60)}">
+              </div>
+            </div>
+            <div class="grid grid-2">
+              <div class="field">
+                <label for="studio-menu">Menu URL (optional)</label>
+                <input id="studio-menu" class="input" type="url" value="${UI.escapeHtml(program.menuUrl || "")}" placeholder="https://yourcafe.com.au/menu">
+              </div>
+              <div class="field">
+                <label for="studio-feedback">Feedback URL (optional)</label>
+                <input id="studio-feedback" class="input" type="url" value="${UI.escapeHtml(program.feedbackUrl || "")}" placeholder="https://g.page/r/...">
+              </div>
+            </div>
+            <div class="grid grid-2">
+              <div class="field">
+                <label for="studio-wifi-ssid">Guest Wi-Fi network</label>
+                <input id="studio-wifi-ssid" class="input" type="text" value="${UI.escapeHtml(program.wifiSsid || "")}" placeholder="CafeGuestWiFi">
+              </div>
+              <div class="field">
+                <label for="studio-wifi-pass">Guest Wi-Fi password</label>
+                <input id="studio-wifi-pass" class="input" type="text" value="${UI.escapeHtml(program.wifiPassword || "")}" placeholder="coffee2026">
+              </div>
+            </div>
+            <div class="grid grid-2">
+              <div class="field">
+                <label for="studio-custom-label">Custom link label</label>
+                <input id="studio-custom-label" class="input" type="text" value="${UI.escapeHtml(program.customLinkLabel || "")}" placeholder="Order Online">
+              </div>
+              <div class="field">
+                <label for="studio-custom-url">Custom link URL</label>
+                <input id="studio-custom-url" class="input" type="url" value="${UI.escapeHtml(program.customLinkUrl || "")}" placeholder="https://...">
+              </div>
+            </div>
+            <div class="grid grid-2">
+              <div class="field">
+                <label for="studio-bday-reward">Birthday reward (optional)</label>
+                <input id="studio-bday-reward" class="input" type="text" value="${UI.escapeHtml(program.birthdayReward || "")}" placeholder="Free pastry on your birthday">
+              </div>
+              <div class="field">
+                <label for="studio-expiry">Fixed expiry date (optional)</label>
+                <input id="studio-expiry" class="input tabular" type="date" value="${UI.escapeHtml(program.expiryIso || "")}">
+              </div>
+            </div>
+            <label class="checkbox-row" for="studio-geofence">
+              <input id="studio-geofence" type="checkbox" ${program.geofenceEnabled ? "checked" : ""}>
+              <span class="small">Enable Apple Wallet on-device nearby lock-screen alert</span>
+            </label>
+            <div class="field mt-1">
+              <label for="studio-geo-msg">Nearby alert text</label>
+              <input id="studio-geo-msg" class="input" type="text" maxlength="160" value="${UI.escapeHtml(program.geofenceMessage || "")}" placeholder="You are nearby - show your card for a stamp!">
             </div>
             <div class="row mt-2">
-              <button type="submit" class="btn btn-secondary">Save Draft</button>
-              <button type="button" class="btn btn-primary" id="studio-publish">Publish Program</button>
+              <button type="submit" class="btn btn-secondary">Save Changes</button>
+              <button type="button" class="btn btn-primary" id="studio-publish">${program.status === "active" ? "Republish / Refresh Passes" : "Publish Program"}</button>
+              ${program.status === "active" ? `<button type="button" class="btn btn-ghost btn-sm" id="studio-pause">Pause Program</button>` : ""}
             </div>
-            ${program.publicCode ? `
+            ${program.publicCode && program.status === "active" ? `
               <p class="small muted mt-2 mb-0">
-                Public enrollment link: <a href="/p/${encodeURIComponent(program.publicCode)}" target="_blank">/p/${UI.escapeHtml(program.publicCode)}</a>
+                Live enrollment link: <a href="/p/${encodeURIComponent(program.publicCode)}" target="_blank">/p/${UI.escapeHtml(program.publicCode)}</a>
               </p>
-            ` : ""}
+            ` : `<p class="caption mt-2 mb-0">Status: <strong>${UI.escapeHtml(program.status || "draft")}</strong> - Publish to activate your public QR enrollment page.</p>`}
           </form>
 
           <div class="card">
@@ -553,8 +690,22 @@
     const locations = state.detail?.locations || [];
     const programs = state.detail?.programs || [];
     const program = programs[0] || {};
-    const fallbackUrl = program.publicCode ? `${window.location.origin}/p/${program.publicCode}` : `${window.location.origin}/p/demo`;
-    const qrUrl = (state.kitQr && state.kitQr.url) || fallbackUrl;
+    const isPublished = program.status === "active" && Boolean(program.publicCode);
+    const liveUrl = isPublished ? `${window.location.origin}/p/${program.publicCode}` : "";
+    const qrUrl = (state.kitQr && state.kitQr.url) || liveUrl;
+
+    if (!isPublished) {
+      return `
+        <div class="stack">
+          <h2 class="page-title mb-0">Counter QR Signage</h2>
+          <div class="card">
+            <h3 class="section-title">Publish your loyalty program first</h3>
+            <p class="muted">Your program is currently in <strong>${UI.escapeHtml(program.status || "draft")}</strong> mode. Publish it to generate a live customer enrollment QR code and printable counter signage.</p>
+            <button type="button" class="btn btn-primary" id="kit-publish-now">Publish Program Now</button>
+          </div>
+        </div>
+      `;
+    }
 
     return `
       <div class="stack">
@@ -627,12 +778,14 @@
                   <span class="badge ${p.rewardAvailable ? "badge-green" : "badge-accent"}">${UI.escapeHtml(p.state || "active")}</span>
                 </div>
                 <div class="metric-lg tabular mt-2">${Number(p.balance || 0)} / ${Number(p.target || 8)}</div>
-                <p class="caption tabular mt-1 mb-0">Pass ID: ${UI.escapeHtml(p.passId || p.id || "")}</p>
+                <p class="caption tabular mt-1 mb-0">Pass ID: ${UI.escapeHtml(p.passId || p.id || "")} - Visits: ${Number(p.totalVisits || 0)}</p>
               </div>
+              ${p.birthdayToday ? `<div class="alert alert-success mt-2 mb-0">Customer birthday today! Eligible for birthday treat.</div>` : ""}
               <div class="grid grid-2 mt-2">
                 <button type="button" class="btn btn-primary" id="btn-issue-stamp">+1 Stamp</button>
                 <button type="button" class="btn btn-success" id="btn-redeem-reward" ${p.rewardAvailable || Number(p.balance || 0) >= Number(p.target || 8) ? "" : "disabled"}>Redeem Reward</button>
               </div>
+              ${p.birthdayToday ? `<button type="button" class="btn btn-secondary btn-block mt-2" id="btn-redeem-birthday">Claim Birthday Treat</button>` : ""}
             `}
           </div>
         </div>
@@ -641,6 +794,7 @@
   }
 
   function renderCustomersTab() {
+    const d = state.customerDetail;
     return `
       <div class="stack">
         <div class="row-between">
@@ -660,18 +814,54 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Member</th><th>Balance</th><th>State</th><th>Marketing Opt-In</th></tr>
+                <tr><th>Member</th><th>Balance</th><th>State</th><th>Visits</th><th>Marketing</th><th></th></tr>
               </thead>
               <tbody>
                 ${state.customers.length === 0
-                  ? `<tr><td colspan="4" class="muted">No customers match this filter.</td></tr>`
+                  ? `<tr><td colspan="6" class="muted">No customers match this filter.</td></tr>`
                   : state.customers
-                      .map((c) => `<tr><td>${UI.escapeHtml(c.customerName || "Anonymous")}</td><td class="tabular">${Number(c.balance || 0)} / ${Number(c.target || 8)}</td><td>${UI.escapeHtml(c.state || "active")}</td><td>${c.marketingOptIn ? "Opted In" : "No"}</td></tr>`)
+                      .map((c) => `
+                        <tr>
+                          <td><strong>${UI.escapeHtml(c.customerName || "Anonymous")}</strong><br><span class="caption mono">${UI.escapeHtml(c.passId || "")}</span></td>
+                          <td class="tabular">${Number(c.balance || 0)} / ${Number(c.target || 8)}</td>
+                          <td><span class="badge ${c.rewardReady ? "badge-green" : c.status === "blocked" ? "badge-red" : "badge-accent"}">${UI.escapeHtml(c.rewardReady ? "Reward Ready" : c.status === "blocked" ? "Voided" : c.state || "active")}</span></td>
+                          <td class="tabular">${Number(c.totalVisits || 0)}</td>
+                          <td>${c.marketingOptIn ? "Opted In" : "No"}</td>
+                          <td><button type="button" class="btn btn-secondary btn-sm" data-open-customer="${UI.escapeHtml(c.membershipId || c.id)}">Inspect</button></td>
+                        </tr>
+                      `)
                       .join("")}
               </tbody>
             </table>
           </div>
         </div>
+
+        ${d ? `
+          <div class="card">
+            <div class="row-between">
+              <div>
+                <h3 class="section-title mb-0">${UI.escapeHtml(d.customer.customerName || "Anonymous Member")}</h3>
+                <p class="caption mono mb-0">${UI.escapeHtml(d.customer.passId)} - Balance ${Number(d.customer.balance || 0)} / ${Number(d.customer.target || 8)}</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="close-customer-detail">Close</button>
+            </div>
+            <div class="row mt-2">
+              <input id="cust-audit-reason" class="input" style="flex: 1;" type="text" placeholder="Audit reason (required for manual stamp or void)">
+              <button type="button" class="btn btn-secondary btn-sm" id="cust-manual-stamp" data-mid="${UI.escapeHtml(d.customer.membershipId || d.customer.id)}" data-pid="${UI.escapeHtml(d.customer.passId)}">+1 Manual Stamp</button>
+              <button type="button" class="btn btn-danger btn-sm" id="cust-void-pass" data-mid="${UI.escapeHtml(d.customer.membershipId || d.customer.id)}">Void Pass</button>
+            </div>
+            <div class="table-wrap mt-2">
+              <table>
+                <thead><tr><th>Event</th><th>Method</th><th>Balance</th><th>Staff</th><th>Time</th></tr></thead>
+                <tbody>
+                  ${(d.events || []).length === 0
+                    ? `<tr><td colspan="5" class="muted">No events recorded yet.</td></tr>`
+                    : (d.events || []).map((ev) => `<tr><td>${UI.escapeHtml(ev.kind || ev.type)}</td><td>${UI.escapeHtml(ev.method || "")}</td><td class="tabular">${Number(ev.previousBalance)} -> ${Number(ev.nextBalance)}</td><td>${UI.escapeHtml(ev.staffName || "Staff")}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(ev.createdAt))}</td></tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ""}
 
         <form id="winback-form" class="card">
           <h3 class="section-title">Send Win-Back Campaign (Opted-In Only)</h3>
@@ -682,6 +872,20 @@
           </div>
           <button type="submit" class="btn btn-primary">Send to Opted-In Customers</button>
         </form>
+
+        ${state.campaigns.length > 0 ? `
+          <div class="card">
+            <h3 class="section-title">Recent Campaigns</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Message</th><th>Queued</th><th>Skipped Opt-Out</th><th>Time</th></tr></thead>
+                <tbody>
+                  ${state.campaigns.slice(0, 10).map((c) => `<tr><td>${UI.escapeHtml(c.message)}</td><td class="tabular">${Number(c.queued || 0)}</td><td class="tabular">${Number(c.skippedOptOut || 0)}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(c.createdAt))}</td></tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ""}
       </div>
     `;
   }
@@ -710,7 +914,9 @@
             </div>
             ${b.trialEndsAt ? `<p class="small muted mt-2">Free trial ends: <span class="tabular">${UI.escapeHtml(UI.formatAuDate(b.trialEndsAt))}</span></p>` : ""}
             <div class="mt-3">
-              <button type="button" class="btn btn-secondary btn-block" id="btn-stripe-portal">Manage Billing in Stripe Portal</button>
+              ${b.stripeConfigured
+                ? `<button type="button" class="btn btn-secondary btn-block" id="btn-stripe-portal">Manage Billing in Stripe Portal</button>`
+                : `<p class="caption mb-0">Your 30-day free trial is active. Online card billing activates once Stripe keys are configured on this host; email <a href="mailto:contact@fintex.au">contact@fintex.au</a> for multi-location invoicing.</p>`}
             </div>
           </div>
 
@@ -730,8 +936,8 @@
               <div class="row-between mt-1"><span>Australian GST (10%)</span><strong>A$${gst.toFixed(2)}</strong></div>
               <div class="row-between mt-1"><span>Total (inc GST) / ${state.billingInterval}</span><strong>A$${totalInc.toFixed(2)}</strong></div>
             </div>
-            <button type="button" class="btn btn-primary btn-block mt-2" id="btn-stripe-checkout">
-              Continue to Stripe Checkout
+            <button type="button" class="btn btn-primary btn-block mt-2" id="btn-stripe-checkout" ${b.stripeConfigured ? "" : "disabled"}>
+              ${b.stripeConfigured ? "Continue to Stripe Checkout" : "Stripe Checkout Pending Server Setup"}
             </button>
           </div>
         </div>
@@ -750,9 +956,19 @@
         <div class="grid grid-2">
           <div class="card">
             <h3 class="section-title">Locations (${locations.length})</h3>
-            <ul class="small muted">
-              ${locations.map((l) => `<li><strong>${UI.escapeHtml(l.name)}</strong> - ${UI.escapeHtml(l.address || "")}</li>`).join("")}
-            </ul>
+            <div class="stack">
+              ${locations.map((l) => `
+                <div class="card-inner">
+                  <div class="row-between">
+                    <div>
+                      <strong>${UI.escapeHtml(l.name)}</strong>
+                      <div class="caption">${UI.escapeHtml(l.address || "No address")} - ${UI.escapeHtml(l.timeZone || "Australia/Sydney")}</div>
+                    </div>
+                    <button type="button" class="btn btn-ghost btn-sm" data-toggle-loc="${UI.escapeHtml(l.id)}" data-next-active="${l.active ? "false" : "true"}">${l.active ? "Pause" : "Activate"}</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
             <form id="add-location-form" class="mt-2">
               <div class="field">
                 <label for="new-loc-name">New location name</label>
@@ -762,17 +978,51 @@
                 <label for="new-loc-addr">Address</label>
                 <input id="new-loc-addr" class="input" type="text" required placeholder="45 Crown St, Surry Hills NSW">
               </div>
+              <div class="grid grid-2">
+                <div class="field">
+                  <label for="new-loc-lat">Latitude (optional)</label>
+                  <input id="new-loc-lat" class="input tabular" type="text" placeholder="-33.8842">
+                </div>
+                <div class="field">
+                  <label for="new-loc-lng">Longitude (optional)</label>
+                  <input id="new-loc-lng" class="input tabular" type="text" placeholder="151.2127">
+                </div>
+              </div>
               <button type="submit" class="btn btn-secondary btn-sm">Add Location</button>
             </form>
           </div>
 
           <div class="card">
             <h3 class="section-title">Team &amp; Staff Invites</h3>
-            <ul class="small muted">
+            <div class="stack">
               ${state.team.length === 0
-                ? `<li>Owner account active. Invite baristas or managers below.</li>`
-                : state.team.map((m) => `<li><strong>${UI.escapeHtml(m.name || m.email)}</strong> (${UI.escapeHtml(m.role || "staff")})</li>`).join("")}
-            </ul>
+                ? `<p class="small muted mb-0">Owner account active. Invite baristas or managers below.</p>`
+                : state.team.map((m) => `
+                    <div class="card-inner">
+                      <div class="row-between">
+                        <div>
+                          <strong>${UI.escapeHtml(m.name || m.email)}</strong>
+                          <div class="caption">${UI.escapeHtml(m.email || "")} - ${UI.escapeHtml(m.role || "staff")} ${m.hasPin ? "- PIN set" : ""}</div>
+                        </div>
+                        ${m.role !== "owner" ? `<button type="button" class="btn btn-danger btn-sm" data-revoke-member="${UI.escapeHtml(m.id)}">Revoke</button>` : `<span class="badge badge-green">Owner</span>`}
+                      </div>
+                      <div class="row mt-1">
+                        <input class="input tabular" style="width: 120px;" type="password" inputmode="numeric" maxlength="6" placeholder="4-6 digit PIN" data-pin-input="${UI.escapeHtml(m.id)}">
+                        <button type="button" class="btn btn-secondary btn-sm" data-set-pin="${UI.escapeHtml(m.id)}">Set PIN</button>
+                      </div>
+                    </div>
+                  `).join("")}
+            </div>
+            ${state.lastCreatedInvite ? `
+              <div class="alert alert-success mt-2">
+                <strong>Share this staff invite link:</strong><br>
+                <a href="${UI.escapeHtml(state.lastCreatedInvite.inviteUrl)}" class="mono small" style="word-break: break-all;">${UI.escapeHtml(state.lastCreatedInvite.inviteUrl)}</a>
+                <div class="caption mt-1">Invite token: <code class="mono">${UI.escapeHtml(state.lastCreatedInvite.inviteToken)}</code></div>
+              </div>
+            ` : ""}
+            ${state.pendingInvites.length > 0 ? `
+              <p class="caption mt-2 mb-0">Pending invites: ${state.pendingInvites.map((i) => `${UI.escapeHtml(i.email)} (${UI.escapeHtml(i.role)})`).join(", ")}</p>
+            ` : ""}
             <form id="invite-staff-form" class="mt-2">
               <div class="field">
                 <label for="invite-email">Staff email</label>
@@ -783,9 +1033,11 @@
                 <select id="invite-role" class="select">
                   <option value="staff">Staff</option>
                   <option value="manager">Manager</option>
+                  <option value="admin">Admin</option>
+                  <option value="viewer">Viewer</option>
                 </select>
               </div>
-              <button type="submit" class="btn btn-secondary btn-sm">Send Staff Invite</button>
+              <button type="submit" class="btn btn-secondary btn-sm">Create Staff Invite Link</button>
             </form>
           </div>
         </div>
@@ -794,11 +1046,11 @@
           <h3 class="section-title">Recent Audit Logs</h3>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Action</th><th>Actor</th><th>Time</th></tr></thead>
+              <thead><tr><th>Action</th><th>Actor</th><th>Reason</th><th>Time</th></tr></thead>
               <tbody>
                 ${state.auditLogs.length === 0
-                  ? `<tr><td colspan="3" class="muted">No audit events recorded yet.</td></tr>`
-                  : state.auditLogs.slice(0, 15).map((l) => `<tr><td>${UI.escapeHtml(l.action || l.event || "")}</td><td>${UI.escapeHtml(l.actorEmail || l.actorId || "System")}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(l.createdAt))}</td></tr>`).join("")}
+                  ? `<tr><td colspan="4" class="muted">No audit events recorded yet.</td></tr>`
+                  : state.auditLogs.slice(0, 15).map((l) => `<tr><td>${UI.escapeHtml(l.action || l.event || "")}</td><td>${UI.escapeHtml(l.actorName || l.actorEmail || l.actorId || "System")}</td><td>${UI.escapeHtml(l.reason || "-")}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(l.createdAt))}</td></tr>`).join("")}
               </tbody>
             </table>
           </div>
@@ -884,8 +1136,8 @@
     if (state.tab === "kit" && state.detail) {
       const host = document.getElementById("kit-qr-svg");
       const program = (state.detail.programs || [])[0] || {};
-      const url = (state.kitQr && state.kitQr.url) || `${window.location.origin}/p/${program.publicCode || "demo"}`;
-      if (host && window.StampiesQR) {
+      const url = (state.kitQr && state.kitQr.url) || (program.status === "active" && program.publicCode ? `${window.location.origin}/p/${program.publicCode}` : "");
+      if (host && url && window.StampiesQR) {
         window.StampiesQR.mountSvg(host, url, { label: "Counter enrollment QR code" });
       }
     }
@@ -961,8 +1213,63 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ email }),
           });
-          setFeedback("If that email exists, a password reset link has been sent.", null);
+          setFeedback("If that email exists, a reset request has been recorded. Enter your reset token below.", null);
+          state.authMode = "reset";
+          render();
+        } catch (err) {
+          setFeedback(null, err.message);
+          render();
+        }
+      });
+    }
+
+    const resetForm = document.getElementById("auth-reset-form");
+    if (resetForm) {
+      resetForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setFeedback(null, null);
+        try {
+          const token = document.getElementById("reset-token").value.trim();
+          const password = document.getElementById("reset-password").value;
+          await api("/api/v1/auth/reset-password", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token, password }),
+          });
+          setFeedback("Password updated. Sign in with your new password.", null);
           state.authMode = "login";
+          render();
+        } catch (err) {
+          setFeedback(null, err.message);
+          render();
+        }
+      });
+    }
+
+    const inviteAuthForm = document.getElementById("auth-invite-form");
+    if (inviteAuthForm) {
+      inviteAuthForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setFeedback(null, null);
+        try {
+          const token = document.getElementById("inv-token").value.trim();
+          const name = document.getElementById("inv-name").value.trim();
+          const email = document.getElementById("inv-email").value.trim();
+          const password = document.getElementById("inv-password").value;
+          const pin = (document.getElementById("inv-pin")?.value || "").trim();
+          const res = await api(`/api/v1/invites/${encodeURIComponent(token)}/accept`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, email, password, ...(pin ? { pin } : {}) }),
+          });
+          if (res.accessToken && res.refreshToken) {
+            saveSession({ accessToken: res.accessToken, refreshToken: res.refreshToken });
+          }
+          await hydrateWorkspace();
+          if (window.location.pathname.startsWith("/app/invite/")) {
+            window.history.replaceState({}, "", "/app");
+          }
+          setFeedback("Welcome to the team!", null);
           render();
         } catch (err) {
           setFeedback(null, err.message);
@@ -1160,6 +1467,12 @@
         e.preventDefault();
         const program = (state.detail?.programs || [])[0];
         if (!program) return;
+        const optVal = (id) => {
+          const v = (document.getElementById(id)?.value || "").trim();
+          return v === "" ? null : v;
+        };
+        const bdayReward = optVal("studio-bday-reward");
+        const expiryIso = optVal("studio-expiry");
         try {
           await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/programs/${encodeURIComponent(program.id)}`, {
             method: "PATCH",
@@ -1167,12 +1480,46 @@
             body: JSON.stringify({
               rewardText: document.getElementById("studio-reward").value.trim(),
               target: Number(document.getElementById("studio-target").value) || 8,
+              dailyLimit: Number(document.getElementById("studio-daily")?.value) || 1,
+              cooldownSeconds: Number(document.getElementById("studio-cooldown")?.value ?? 60),
               brandColor: document.getElementById("studio-color").value,
               coverStyle: document.getElementById("studio-cover").value,
+              menuUrl: optVal("studio-menu"),
+              feedbackUrl: optVal("studio-feedback"),
+              wifiSsid: optVal("studio-wifi-ssid"),
+              wifiPassword: optVal("studio-wifi-pass"),
+              customLinkLabel: optVal("studio-custom-label"),
+              customLinkUrl: optVal("studio-custom-url"),
+              geofenceEnabled: Boolean(document.getElementById("studio-geofence")?.checked),
+              geofenceMessage: optVal("studio-geo-msg"),
+              birthdayEnabled: Boolean(bdayReward),
+              birthdayReward: bdayReward,
+              expiryPolicy: expiryIso ? "fixed_date" : "none",
+              expiryIso,
             }),
           });
           await loadMerchantDetail();
-          setFeedback("Program saved.", null);
+          setFeedback("Program saved and wallet pass updates queued.", null);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    }
+
+    const studioPause = document.getElementById("studio-pause");
+    if (studioPause) {
+      studioPause.addEventListener("click", async () => {
+        const program = (state.detail?.programs || [])[0];
+        if (!program) return;
+        try {
+          await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/programs/${encodeURIComponent(program.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: "paused" }),
+          });
+          await loadMerchantDetail();
+          setFeedback("Program paused. Existing cards stay valid.", null);
         } catch (err) {
           setFeedback(null, err.message);
         }
@@ -1206,6 +1553,24 @@
       });
     });
 
+    const kitPublishNow = document.getElementById("kit-publish-now");
+    if (kitPublishNow) {
+      kitPublishNow.addEventListener("click", async () => {
+        const program = (state.detail?.programs || [])[0];
+        if (!program) return;
+        try {
+          await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/programs/${encodeURIComponent(program.id)}/publish`, {
+            method: "POST",
+          });
+          await loadMerchantDetail();
+          setFeedback("Program published! Your counter QR kit is ready.", null);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    }
+
     const kitGen = document.getElementById("kit-generate");
     if (kitGen) {
       kitGen.addEventListener("click", async () => {
@@ -1236,8 +1601,15 @@
     if (lookupForm) {
       lookupForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const passId = document.getElementById("stamper-pass-input").value.trim();
+        let passId = document.getElementById("stamper-pass-input").value.trim();
         if (!passId) return;
+        try {
+          const parsedUrl = new URL(passId);
+          const segs = parsedUrl.pathname.split("/").filter(Boolean);
+          if (segs.length > 0) passId = decodeURIComponent(segs[segs.length - 1]);
+        } catch {
+          // Raw passId string
+        }
         try {
           const res = await api(`/api/v1/loyalty/passes/${encodeURIComponent(passId)}?businessId=${encodeURIComponent(state.activeBusinessId)}`);
           state.stamperPass = res.pass || res;
@@ -1368,7 +1740,106 @@
       });
     }
 
+    const bdayBtn = document.getElementById("btn-redeem-birthday");
+    if (bdayBtn && state.stamperPass) {
+      bdayBtn.addEventListener("click", async () => {
+        const locId = document.getElementById("stamper-location")?.value || (state.detail?.locations || [])[0]?.id;
+        try {
+          await api("/api/v1/loyalty/redemptions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": UI.randomKey(),
+            },
+            body: JSON.stringify({
+              businessId: state.activeBusinessId,
+              passId: state.stamperPass.passId || state.stamperPass.id,
+              locationId: locId,
+              kind: "birthday",
+            }),
+          });
+          setFeedback("Birthday treat redeemed!", null);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    }
+
     // Customers & Win-back
+    document.querySelectorAll("[data-open-customer]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mid = btn.getAttribute("data-open-customer");
+        try {
+          state.customerDetail = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/customers/${encodeURIComponent(mid)}`);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    });
+
+    const closeCust = document.getElementById("close-customer-detail");
+    if (closeCust) {
+      closeCust.addEventListener("click", () => {
+        state.customerDetail = null;
+        render();
+      });
+    }
+
+    const manualStampBtn = document.getElementById("cust-manual-stamp");
+    if (manualStampBtn) {
+      manualStampBtn.addEventListener("click", async () => {
+        const reason = (document.getElementById("cust-audit-reason")?.value || "").trim();
+        if (reason.length < 3) {
+          setFeedback(null, "Enter an audit reason (at least 3 characters).");
+          render();
+          return;
+        }
+        const locId = (state.detail?.locations || [])[0]?.id;
+        const mid = manualStampBtn.getAttribute("data-mid");
+        const pid = manualStampBtn.getAttribute("data-pid");
+        try {
+          await api("/api/v1/loyalty/stamps", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": UI.randomKey() },
+            body: JSON.stringify({ businessId: state.activeBusinessId, membershipId: mid, passId: pid, locationId: locId, method: "Staff", count: 1, auditReason: reason }),
+          });
+          state.customerDetail = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/customers/${encodeURIComponent(mid)}`);
+          await loadCustomers();
+          setFeedback("Manual stamp recorded in audit ledger.", null);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    }
+
+    const voidPassBtn = document.getElementById("cust-void-pass");
+    if (voidPassBtn) {
+      voidPassBtn.addEventListener("click", async () => {
+        const reason = (document.getElementById("cust-audit-reason")?.value || "").trim();
+        if (reason.length < 3) {
+          setFeedback(null, "Enter a reason before voiding this pass.");
+          render();
+          return;
+        }
+        const mid = voidPassBtn.getAttribute("data-mid");
+        try {
+          await api(`/api/v1/loyalty/passes/${encodeURIComponent(mid)}/void`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ businessId: state.activeBusinessId, reason }),
+          });
+          state.customerDetail = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/customers/${encodeURIComponent(mid)}`);
+          await loadCustomers();
+          setFeedback("Pass voided and logged.", null);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    }
     const custSearch = document.getElementById("customer-search-form");
     if (custSearch) {
       custSearch.addEventListener("submit", async (e) => {
@@ -1448,10 +1919,31 @@
     }
 
     // Settings
+    document.querySelectorAll("[data-toggle-loc]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const locId = btn.getAttribute("data-toggle-loc");
+        const active = btn.getAttribute("data-next-active") === "true";
+        try {
+          await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/locations/${encodeURIComponent(locId)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ active }),
+          });
+          await loadMerchantDetail();
+          setFeedback(active ? "Location activated." : "Location paused.", null);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    });
+
     const addLocForm = document.getElementById("add-location-form");
     if (addLocForm) {
       addLocForm.addEventListener("submit", async (e) => {
         e.preventDefault();
+        const latRaw = (document.getElementById("new-loc-lat")?.value || "").trim();
+        const lngRaw = (document.getElementById("new-loc-lng")?.value || "").trim();
         try {
           await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/locations`, {
             method: "POST",
@@ -1459,6 +1951,8 @@
             body: JSON.stringify({
               name: document.getElementById("new-loc-name").value.trim(),
               address: document.getElementById("new-loc-addr").value.trim(),
+              ...(latRaw !== "" && Number.isFinite(Number(latRaw)) ? { lat: Number(latRaw) } : {}),
+              ...(lngRaw !== "" && Number.isFinite(Number(lngRaw)) ? { lng: Number(lngRaw) } : {}),
               timeZone: "Australia/Sydney",
             }),
           });
@@ -1471,12 +1965,49 @@
       });
     }
 
+    document.querySelectorAll("[data-set-pin]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const memberId = btn.getAttribute("data-set-pin");
+        const input = document.querySelector(`[data-pin-input="${memberId}"]`);
+        const pin = (input?.value || "").trim();
+        try {
+          await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/team/${encodeURIComponent(memberId)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin }),
+          });
+          await loadSettings();
+          setFeedback("Counter PIN updated.", null);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    });
+
+    document.querySelectorAll("[data-revoke-member]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const memberId = btn.getAttribute("data-revoke-member");
+        if (!window.confirm("Revoke counter access for this team member?")) return;
+        try {
+          await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/team/${encodeURIComponent(memberId)}`, {
+            method: "DELETE",
+          });
+          await loadSettings();
+          setFeedback("Team member access revoked.", null);
+        } catch (err) {
+          setFeedback(null, err.message);
+        }
+        render();
+      });
+    });
+
     const inviteForm = document.getElementById("invite-staff-form");
     if (inviteForm) {
       inviteForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         try {
-          await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/team/invites`, {
+          const created = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/team/invites`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -1484,7 +2015,12 @@
               role: document.getElementById("invite-role").value,
             }),
           });
-          setFeedback("Staff invite created.", null);
+          state.lastCreatedInvite = {
+            inviteUrl: created.inviteUrl,
+            inviteToken: created.inviteToken,
+          };
+          await loadSettings();
+          setFeedback("Staff invite link created. Copy and share it with your team member.", null);
         } catch (err) {
           setFeedback(null, err.message);
         }

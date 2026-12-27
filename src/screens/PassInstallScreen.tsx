@@ -48,7 +48,7 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
 
       if (target === "apple") {
         if (enrolled.appleGrant?.token) {
-          const pkpassUrl = `${apiClient.getBaseUrl()}/wallet/apple?grant=${encodeURIComponent(enrolled.appleGrant.token)}`;
+          const pkpassUrl = `${apiClient.getBaseUrl()}/api/v1/public/wallet/apple/${encodeURIComponent(enrolled.appleGrant.token)}`;
           await openExternalUrl(pkpassUrl);
           setStatusMessage(
             "Opened Apple Wallet pass handoff in Safari. Tap Add in the sheet to save.",

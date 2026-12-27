@@ -128,14 +128,45 @@ export function encodeRgbaPng({ width, height, rgba }) {
   ]);
 }
 
-function renderCardAsset({ width, height, bg, accent, variant }) {
+function renderCardAsset({ width, height, bg, accent, variant, stamps = null, target = null }) {
   const rgba = new Uint8Array(width * height * 4);
   const cx = width / 2;
   const cy = height / 2;
   const radius = Math.min(width, height) * 0.28;
+  const rewardAccent = { r: 194, g: 65, b: 36 }; // Vermilion #C24124 reward highlight
+
+  // Precompute dynamic stamp circle positions for strip images.
+  const stripCircles = [];
+  if (variant === 'strip') {
+    const total = Number.isInteger(target) && target >= 1 ? Math.min(12, Math.max(1, target)) : 8;
+    const filled = Number.isInteger(stamps) && stamps >= 0 ? Math.min(total, stamps) : 0;
+    const rows = total > 6 ? 2 : 1;
+    const cols = Math.ceil(total / rows);
+    const padX = width * 0.1;
+    const padY = rows === 2 ? height * 0.14 : height * 0.2;
+    const usableW = width - padX * 2;
+    const usableH = height - padY * 2;
+    const cellW = usableW / cols;
+    const cellH = usableH / rows;
+    const dotR = Math.max(5, Math.min(cellW * 0.34, cellH * 0.38));
+    for (let i = 0; i < total; i++) {
+      const r = Math.floor(i / cols);
+      const c = i % cols;
+      const rowItems = r === rows - 1 ? total - r * cols : cols;
+      const rowOffset = ((cols - rowItems) * cellW) / 2;
+      stripCircles.push({
+        x: padX + rowOffset + cellW * (c + 0.5),
+        y: padY + cellH * (r + 0.5),
+        r: dotR,
+        filled: i < filled,
+        isReward: i === total - 1 && filled >= total,
+      });
+    }
+  }
+
   for (let y = 0; y < height; y++) {
     const t = height > 1 ? y / (height - 1) : 0;
-    const shade = 1 - t * 0.14;
+    const shade = 1 - t * 0.12;
     for (let x = 0; x < width; x++) {
       let r = Math.round(bg.r * shade);
       let g = Math.round(bg.g * shade);
@@ -152,18 +183,28 @@ function renderCardAsset({ width, height, bg, accent, variant }) {
           b = accent.b;
         }
       } else if (variant === 'strip') {
-        // Subtle geometric stamp circles along the center line.
-        const dots = 5;
-        const step = width / (dots + 1);
-        const dotR = Math.max(3, Math.floor(height * 0.14));
-        for (let i = 1; i <= dots; i++) {
-          const dx = x - step * i;
-          const dy = y - cy;
+        for (let i = 0; i < stripCircles.length; i++) {
+          const c = stripCircles[i];
+          const dx = x - c.x;
+          const dy = y - c.y;
           const dist = Math.sqrt(dx * dx + dy * dy);
-          if (dist <= dotR && dist >= dotR * 0.72) {
-            r = Math.round(r * 0.75 + accent.r * 0.25);
-            g = Math.round(g * 0.75 + accent.g * 0.25);
-            b = Math.round(b * 0.75 + accent.b * 0.25);
+          if (dist <= c.r) {
+            if (c.filled) {
+              const fillColor = c.isReward ? rewardAccent : accent;
+              if (dist >= c.r * 0.68 && dist <= c.r * 0.82) {
+                r = Math.round(bg.r * 0.88);
+                g = Math.round(bg.g * 0.88);
+                b = Math.round(bg.b * 0.88);
+              } else {
+                r = fillColor.r;
+                g = fillColor.g;
+                b = fillColor.b;
+              }
+            } else if (dist >= c.r * 0.78) {
+              r = Math.round(r * 0.55 + accent.r * 0.45);
+              g = Math.round(g * 0.55 + accent.g * 0.45);
+              b = Math.round(b * 0.55 + accent.b * 0.45);
+            }
             break;
           }
         }
@@ -179,8 +220,8 @@ function renderCardAsset({ width, height, bg, accent, variant }) {
   return encodeRgbaPng({ width, height, rgba });
 }
 
-// Generates valid @1x/@2x/@3x PNG icon, logo, and strip assets in pure Node.
-export function generateDefaultPassAssets({ brandColor = '#1F2937' } = {}) {
+// Generates valid @1x/@2x/@3x PNG icon, logo, and dynamic stamp strip assets in pure Node.
+export function generateDefaultPassAssets({ brandColor = '#1F2937', stamps = null, target = null } = {}) {
   const colors = accessiblePassColors(brandColor);
   const bg = parseHexColor(colors.backgroundHex);
   const accent = parseHexColor(colors.foregroundHex);
@@ -192,9 +233,9 @@ export function generateDefaultPassAssets({ brandColor = '#1F2937' } = {}) {
     'logo.png': renderCardAsset({ width: 160, height: 50, bg, accent, variant: 'logo' }),
     'logo@2x.png': renderCardAsset({ width: 320, height: 100, bg, accent, variant: 'logo' }),
     'logo@3x.png': renderCardAsset({ width: 480, height: 150, bg, accent, variant: 'logo' }),
-    'strip.png': renderCardAsset({ width: 375, height: 123, bg, accent, variant: 'strip' }),
-    'strip@2x.png': renderCardAsset({ width: 750, height: 246, bg, accent, variant: 'strip' }),
-    'strip@3x.png': renderCardAsset({ width: 1125, height: 369, bg, accent, variant: 'strip' }),
+    'strip.png': renderCardAsset({ width: 375, height: 123, bg, accent, variant: 'strip', stamps, target }),
+    'strip@2x.png': renderCardAsset({ width: 750, height: 246, bg, accent, variant: 'strip', stamps, target }),
+    'strip@3x.png': renderCardAsset({ width: 1125, height: 369, bg, accent, variant: 'strip', stamps, target }),
   };
 }
 
@@ -264,6 +305,12 @@ export function enrichApplePassPayload(payload, trustedRecord = {}) {
         ? links.customLinkLabel.trim().toUpperCase().slice(0, 40)
         : 'LINK';
       backFields.push({ key: 'customLink', label, value: links.customLinkUrl.trim() });
+    }
+    if (typeof links.wifiSsid === 'string' && links.wifiSsid.trim()) {
+      const wifiVal = typeof links.wifiPassword === 'string' && links.wifiPassword.trim()
+        ? `${links.wifiSsid.trim()} (Password: ${links.wifiPassword.trim()})`
+        : links.wifiSsid.trim();
+      backFields.push({ key: 'wifi', label: 'GUEST WI-FI', value: wifiVal });
     }
     if (isSafeHttpsUrl(links.preferencesUrl)) {
       backFields.push({

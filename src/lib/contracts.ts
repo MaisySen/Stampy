@@ -68,7 +68,7 @@ export interface ProgramRecord {
   expiryPolicy: "none" | "rolling_days" | "fixed_date";
   expiryDays: number | null;
   expiryDate: string | null;
-  status: "draft" | "published" | "paused";
+  status: "draft" | "active" | "published" | "paused";
   publishedAt: string | null;
   shareUrl: string;
 }
