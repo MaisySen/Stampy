@@ -81,6 +81,7 @@ export function PassBuilderScreen({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [publishedUrl, setPublishedUrl] = useState(program.shareUrl);
 
   const cleanHex = /^#[0-9a-fA-F]{6}$/.test(brandColor.trim())
@@ -101,11 +102,20 @@ export function PassBuilderScreen({
         mediaTypes: ["images"],
         allowsEditing: true,
         aspect: [16, 9],
-        quality: 0.7,
+        quality: 0.35,
+        base64: true,
       });
-      if (!res.canceled && res.assets[0]?.uri) {
-        setPhotoUrl(res.assets[0].uri);
-        setError(null);
+      if (!res.canceled && res.assets[0]) {
+        const asset = res.assets[0];
+        if (asset.base64 && asset.base64.length <= 160_000) {
+          const mime = asset.mimeType || "image/jpeg";
+          setPhotoUrl(`data:${mime};base64,${asset.base64}`);
+          setError(null);
+        } else {
+          setError(
+            "Image is too large for inline pass storage. Paste an https:// image URL or choose a smaller photo.",
+          );
+        }
       }
     } catch {
       setError("Could not open image picker on this device.");
@@ -114,6 +124,7 @@ export function PassBuilderScreen({
 
   async function handleSaveAndPublish() {
     setError(null);
+    setSavedNotice(null);
     if (businessName.trim().length < 2 || rewardText.trim().length < 2) {
       setError("Business name and reward text are required.");
       return;
@@ -124,6 +135,14 @@ export function PassBuilderScreen({
     }
     if (!/^#[0-9a-fA-F]{6}$/.test(brandColor.trim())) {
       setError("Brand color must be a valid 6-digit hex code.");
+      return;
+    }
+    const cleanPhoto = photoUrl.trim();
+    if (
+      cleanPhoto !== "" &&
+      !/^(https?:\/\/|data:image\/)/i.test(cleanPhoto)
+    ) {
+      setError("Cover image must be an https:// URL or chosen photo.");
       return;
     }
 
@@ -145,7 +164,7 @@ export function PassBuilderScreen({
         brandColor: cleanHex,
         foregroundColor: ink,
         coverStyle,
-        photoUrl: photoUrl.trim() || null,
+        photoUrl: cleanPhoto || null,
         menuUrl: menuUrl.trim() || null,
         wifiSsid: wifiSsid.trim() || null,
         wifiPassword: wifiPassword.trim() || null,
@@ -160,6 +179,7 @@ export function PassBuilderScreen({
       );
       setPublishedUrl(published.shareUrl || published.program.shareUrl);
       onSaved(published.program);
+      setSavedNotice("Pass design saved and published.");
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -310,7 +330,7 @@ export function PassBuilderScreen({
             <View style={styles.stepperRow}>
               <View>
                 <Text style={[styles.label, { color: theme.colors.muted }]}>
-                  STAMP TARGET (2-20)
+                  STAMP TARGET (4-12)
                 </Text>
                 <Text style={[styles.bigNum, { color: theme.colors.text }]}>
                   {target} stamps
@@ -318,7 +338,7 @@ export function PassBuilderScreen({
               </View>
               <View style={styles.rowGap}>
                 <TouchableOpacity
-                  onPress={() => setTarget((t) => Math.max(2, t - 1))}
+                  onPress={() => setTarget((t) => Math.max(4, t - 1))}
                   style={[
                     styles.iconBtn,
                     {
@@ -330,7 +350,7 @@ export function PassBuilderScreen({
                   <Ionicons name="remove" size={20} color={theme.colors.text} />
                 </TouchableOpacity>
                 <TouchableOpacity
-                  onPress={() => setTarget((t) => Math.min(20, t + 1))}
+                  onPress={() => setTarget((t) => Math.min(12, t + 1))}
                   style={[
                     styles.iconBtn,
                     {
@@ -878,6 +898,24 @@ export function PassBuilderScreen({
                 </Text>
               </TouchableOpacity>
             </View>
+          </View>
+        ) : null}
+
+        {savedNotice ? (
+          <View
+            style={[
+              styles.contrastBadge,
+              {
+                backgroundColor: "rgba(78,196,146,0.14)",
+                borderColor: theme.colors.green,
+                marginTop: 10,
+              },
+            ]}
+          >
+            <Ionicons name="checkmark-circle" size={18} color={theme.colors.green} />
+            <Text style={{ color: theme.colors.green, flex: 1, ...type.caption, fontWeight: "600" }}>
+              {savedNotice}
+            </Text>
           </View>
         ) : null}
 

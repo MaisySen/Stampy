@@ -203,20 +203,22 @@ export function StampScreen({
   }, [mode, qrKind, mintCounterQr]);
 
   useEffect(() => {
-    if (mode !== "counter-qr" || !counterQr) {
+    if (mode !== "counter-qr" || !counterQr || qrError) {
       return;
     }
     const timer = setInterval(() => {
       const ms = new Date(counterQr.expiresAt).getTime() - Date.now();
       if (ms <= 0) {
         setQrSecondsLeft(0);
-        void mintCounterQr();
+        if (!qrBusy) {
+          void mintCounterQr();
+        }
       } else {
         setQrSecondsLeft(Math.ceil(ms / 1000));
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [mode, counterQr, mintCounterQr]);
+  }, [mode, counterQr, qrError, qrBusy, mintCounterQr]);
 
   async function handleIssueStamp() {
     if (!activePass || !location) {

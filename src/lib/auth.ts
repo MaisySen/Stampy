@@ -67,6 +67,19 @@ export function createDefaultTokenStorage(): TokenStorage {
     deleteItemAsync: (key: string) => Promise<void>;
     isAvailableAsync?: () => Promise<boolean>;
   } | null = null;
+  let asyncStorageLoaded = false;
+  let asyncStorage: {
+    getItem: (key: string) => Promise<string | null>;
+    setItem: (key: string, value: string) => Promise<void>;
+    removeItem: (key: string) => Promise<void>;
+  } | null = null;
+
+  function isNodeRuntime(): boolean {
+    return (
+      typeof process !== "undefined" &&
+      Boolean((process as { versions?: { node?: string } }).versions?.node)
+    );
+  }
 
   async function resolveNativeSecureStore() {
     if (secureStoreLoaded) {
@@ -74,11 +87,8 @@ export function createDefaultTokenStorage(): TokenStorage {
     }
     secureStoreLoaded = true;
     try {
-      // Avoid hard-crashing in Node test environments without React Native
-      const isReactNative =
-        typeof navigator !== "undefined" &&
-        (navigator as { product?: string }).product === "ReactNative";
-      if (!isReactNative) {
+      // Avoid loading native Expo modules in Node unit tests
+      if (isNodeRuntime()) {
         return null;
       }
       const mod = await import("expo-secure-store");
@@ -97,12 +107,36 @@ export function createDefaultTokenStorage(): TokenStorage {
     return secureStore;
   }
 
+  async function resolveAsyncStorage() {
+    if (asyncStorageLoaded) {
+      return asyncStorage;
+    }
+    asyncStorageLoaded = true;
+    try {
+      if (isNodeRuntime()) {
+        return null;
+      }
+      const mod = await import("@react-native-async-storage/async-storage");
+      const candidate = (mod as unknown as { default?: typeof asyncStorage }).default;
+      if (candidate && typeof candidate.getItem === "function") {
+        asyncStorage = candidate;
+      }
+    } catch {
+      asyncStorage = null;
+    }
+    return asyncStorage;
+  }
+
   return {
     async getItem(key: string): Promise<string | null> {
       try {
         const native = await resolveNativeSecureStore();
         if (native) {
           return await native.getItemAsync(key);
+        }
+        const rnAsync = await resolveAsyncStorage();
+        if (rnAsync) {
+          return await rnAsync.getItem(key);
         }
         const web = getWebLocalStorage();
         if (web) {
@@ -120,6 +154,11 @@ export function createDefaultTokenStorage(): TokenStorage {
           await native.setItemAsync(key, value);
           return;
         }
+        const rnAsync = await resolveAsyncStorage();
+        if (rnAsync) {
+          await rnAsync.setItem(key, value);
+          return;
+        }
         const web = getWebLocalStorage();
         if (web) {
           web.setItem(key, value);
@@ -135,6 +174,11 @@ export function createDefaultTokenStorage(): TokenStorage {
         const native = await resolveNativeSecureStore();
         if (native) {
           await native.deleteItemAsync(key);
+          return;
+        }
+        const rnAsync = await resolveAsyncStorage();
+        if (rnAsync) {
+          await rnAsync.removeItem(key);
           return;
         }
         const web = getWebLocalStorage();

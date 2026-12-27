@@ -26,7 +26,7 @@ import type {
 import { spacing, type, useTheme, type ThemeMode } from "../theme";
 import type { LegalPage } from "./LegalScreen";
 
-const ROLES: StaffRole[] = ["owner", "admin", "manager", "staff", "viewer"];
+const CYCLE_ROLES: StaffRole[] = ["admin", "manager", "staff", "viewer"];
 
 interface SettingsScreenProps {
   user: UserProfile | null;
@@ -50,10 +50,10 @@ export function SettingsScreen({
   onSignedOut,
 }: SettingsScreenProps) {
   const { theme, preference, setPreference } = useTheme();
+  const isAdmin =
+    merchant.role === "owner" || merchant.role === "admin";
   const canManage =
-    merchant.role === "owner" ||
-    merchant.role === "admin" ||
-    merchant.role === "manager";
+    isAdmin || merchant.role === "manager";
 
   // M23 Billing (read-only on mobile, Apple 3.1.1 compliant)
   const [billing, setBilling] = useState<BillingSummary | null>(null);
@@ -155,8 +155,11 @@ export function SettingsScreen({
   }
 
   async function handleCycleRole(member: TeamMemberRecord) {
-    const idx = ROLES.indexOf(member.role);
-    const nextRole = ROLES[(idx + 1) % ROLES.length];
+    if (member.role === "owner" || member.userId === user?.id) {
+      return;
+    }
+    const idx = CYCLE_ROLES.indexOf(member.role);
+    const nextRole = CYCLE_ROLES[(idx + 1) % CYCLE_ROLES.length];
     try {
       await apiClient.updateTeamMember(merchant.businessId, member.id, {
         role: nextRole,
@@ -376,6 +379,9 @@ export function SettingsScreen({
         <Text style={[styles.muted, { color: theme.colors.muted }]}>
           {user?.email || ""} - Role: {merchant.role.toUpperCase()}
         </Text>
+        <Text style={{ color: theme.colors.faint, ...type.caption }}>
+          Server: {apiClient.getBaseUrl()}
+        </Text>
 
         <View style={styles.rowGap}>
           <TouchableOpacity
@@ -529,56 +535,60 @@ export function SettingsScreen({
               />
             </TouchableOpacity>
 
-            <TouchableOpacity
-              accessibilityRole="button"
-              onPress={openNewLocationForm}
-              style={[
-                styles.menuRow,
-                { borderBottomColor: theme.colors.border },
-              ]}
-            >
-              <Ionicons
-                name="location-outline"
-                size={20}
-                color={theme.colors.lavenderDeep}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: theme.colors.text, ...type.bodyStrong }}>
-                  Locations ({locations.length})
-                </Text>
-                <Text style={{ color: theme.colors.muted, ...type.caption }}>
-                  Add or edit store addresses, geofence coordinates, and timezones
-                </Text>
-              </View>
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color={theme.colors.faint}
-              />
-            </TouchableOpacity>
-
-            {locations.map((loc) => (
+            {isAdmin ? (
               <TouchableOpacity
-                key={loc.id}
-                onPress={() => openEditLocationForm(loc)}
+                accessibilityRole="button"
+                onPress={openNewLocationForm}
                 style={[
-                  styles.subLocationRow,
-                  { backgroundColor: theme.colors.surface2 },
+                  styles.menuRow,
+                  { borderBottomColor: theme.colors.border },
                 ]}
               >
+                <Ionicons
+                  name="location-outline"
+                  size={20}
+                  color={theme.colors.lavenderDeep}
+                />
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
-                    {loc.name}
+                  <Text style={{ color: theme.colors.text, ...type.bodyStrong }}>
+                    Locations ({locations.length})
                   </Text>
                   <Text style={{ color: theme.colors.muted, ...type.caption }}>
-                    {loc.address}
+                    Add or edit store addresses, geofence coordinates, and timezones
                   </Text>
                 </View>
-                <Text style={{ color: theme.colors.lavenderDeep, fontSize: 12, fontWeight: "700" }}>
-                  Edit
-                </Text>
+                <Ionicons
+                  name="chevron-forward"
+                  size={18}
+                  color={theme.colors.faint}
+                />
               </TouchableOpacity>
-            ))}
+            ) : null}
+
+            {isAdmin
+              ? locations.map((loc) => (
+                  <TouchableOpacity
+                    key={loc.id}
+                    onPress={() => openEditLocationForm(loc)}
+                    style={[
+                      styles.subLocationRow,
+                      { backgroundColor: theme.colors.surface2 },
+                    ]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
+                        {loc.name}
+                      </Text>
+                      <Text style={{ color: theme.colors.muted, ...type.caption }}>
+                        {loc.address}
+                      </Text>
+                    </View>
+                    <Text style={{ color: theme.colors.lavenderDeep, fontSize: 12, fontWeight: "700" }}>
+                      Edit
+                    </Text>
+                  </TouchableOpacity>
+                ))
+              : null}
 
             <TouchableOpacity
               accessibilityRole="button"
@@ -871,59 +881,65 @@ export function SettingsScreen({
                           {m.email} - {m.hasPin ? "PIN set" : "No PIN"}
                         </Text>
                       </View>
-                      <TouchableOpacity onPress={() => void handleCycleRole(m)}>
-                        <Text style={{ color: theme.colors.lavenderDeep, fontWeight: "700", fontSize: 12 }}>
-                          Cycle Role
-                        </Text>
-                      </TouchableOpacity>
+                      {isAdmin && m.role !== "owner" && m.userId !== user?.id ? (
+                        <TouchableOpacity onPress={() => void handleCycleRole(m)}>
+                          <Text style={{ color: theme.colors.lavenderDeep, fontWeight: "700", fontSize: 12 }}>
+                            Cycle Role
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
-                    <View style={styles.rowGap}>
-                      <TextInput
-                        value={pinDrafts[m.id] ?? ""}
-                        onChangeText={(v) =>
-                          setPinDrafts((p) => ({
-                            ...p,
-                            [m.id]: v.replace(/[^0-9]/g, "").slice(0, 6),
-                          }))
-                        }
-                        placeholder="New 4-6 digit PIN"
-                        placeholderTextColor={theme.colors.faint}
-                        keyboardType="number-pad"
-                        secureTextEntry
-                        style={[
-                          styles.input,
-                          {
-                            flex: 1,
-                            minHeight: 40,
-                            backgroundColor: theme.colors.surface,
-                            borderColor: theme.colors.border,
-                            color: theme.colors.text,
-                          },
-                        ]}
-                      />
-                      <TouchableOpacity
-                        onPress={() => void handleSetPin(m)}
-                        style={[
-                          styles.smallBtn,
-                          { backgroundColor: theme.colors.lavender },
-                        ]}
-                      >
-                        <Text style={{ color: theme.colors.darkText, fontWeight: "700", fontSize: 12 }}>
-                          Set PIN
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => void handleRevokeMember(m)}
-                        style={[
-                          styles.smallBtn,
-                          { backgroundColor: theme.colors.red },
-                        ]}
-                      >
-                        <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 12 }}>
-                          Revoke
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
+                    {isAdmin ? (
+                      <View style={styles.rowGap}>
+                        <TextInput
+                          value={pinDrafts[m.id] ?? ""}
+                          onChangeText={(v) =>
+                            setPinDrafts((p) => ({
+                              ...p,
+                              [m.id]: v.replace(/[^0-9]/g, "").slice(0, 6),
+                            }))
+                          }
+                          placeholder="New 4-6 digit PIN"
+                          placeholderTextColor={theme.colors.faint}
+                          keyboardType="number-pad"
+                          secureTextEntry
+                          style={[
+                            styles.input,
+                            {
+                              flex: 1,
+                              minHeight: 40,
+                              backgroundColor: theme.colors.surface,
+                              borderColor: theme.colors.border,
+                              color: theme.colors.text,
+                            },
+                          ]}
+                        />
+                        <TouchableOpacity
+                          onPress={() => void handleSetPin(m)}
+                          style={[
+                            styles.smallBtn,
+                            { backgroundColor: theme.colors.lavender },
+                          ]}
+                        >
+                          <Text style={{ color: theme.colors.darkText, fontWeight: "700", fontSize: 12 }}>
+                            Set PIN
+                          </Text>
+                        </TouchableOpacity>
+                        {m.role !== "owner" && m.userId !== user?.id ? (
+                          <TouchableOpacity
+                            onPress={() => void handleRevokeMember(m)}
+                            style={[
+                              styles.smallBtn,
+                              { backgroundColor: theme.colors.red },
+                            ]}
+                          >
+                            <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 12 }}>
+                              Revoke
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    ) : null}
                   </View>
                 ))
               )}
@@ -1085,7 +1101,8 @@ export function SettingsScreen({
             </Text>
             <Text style={[styles.muted, { color: theme.colors.muted }]}>
               Locks this device to the Scan screen for counter staff. A valid
-              4-6 digit PIN is required to unlock.
+              4-6 digit PIN is required to unlock. Need a PIN? Set one in Team &
+              Staff RBAC first.
             </Text>
             <TextInput
               value={kioskPin}

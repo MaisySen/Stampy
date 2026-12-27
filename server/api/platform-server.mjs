@@ -1577,45 +1577,62 @@ export async function createPlatformServer({
         if (!validatePinFormat(pin)) {
           return errorResponse(400, 'INVALID_PIN_FORMAT', 'PIN must be 4 to 6 numeric digits.');
         }
-        const targetUserId = UUID_RE.test(body.userId || '') ? body.userId : ctx.user.id;
+        const explicitUserId = UUID_RE.test(body.userId || '') ? body.userId : null;
         const result = await withTransaction(async (client) => {
-          const pinRes = await client.query(
-            `SELECT sp.user_id, sp.pin_hash, sp.failed_attempts, sp.locked_until, u.name, mm.role
-             FROM stampies_identity.staff_pins AS sp
-             JOIN stampies_identity.users AS u ON u.id = sp.user_id
-             JOIN stampies_identity.merchant_memberships AS mm
-               ON mm.merchant_id = sp.merchant_id AND mm.issuer = $3 AND mm.subject = sp.user_id::text
-             WHERE sp.merchant_id = $1 AND sp.user_id = $2 AND mm.status = 'active'
-             FOR UPDATE`,
-            [merchant.id, targetUserId, oidcIssuer.issuer],
-          );
-          const row = pinRes.rows[0];
-          if (!row) {
-            return { status: 404, code: 'PIN_NOT_SET', message: 'No PIN configured for this staff member.' };
+          const querySql = explicitUserId
+            ? `SELECT sp.user_id, sp.pin_hash, sp.failed_attempts, sp.locked_until, u.name, mm.role
+               FROM stampies_identity.staff_pins AS sp
+               JOIN stampies_identity.users AS u ON u.id = sp.user_id
+               JOIN stampies_identity.merchant_memberships AS mm
+                 ON mm.merchant_id = sp.merchant_id AND mm.issuer = $3 AND mm.subject = sp.user_id::text
+               WHERE sp.merchant_id = $1 AND sp.user_id = $2 AND mm.status = 'active'
+               FOR UPDATE`
+            : `SELECT sp.user_id, sp.pin_hash, sp.failed_attempts, sp.locked_until, u.name, mm.role
+               FROM stampies_identity.staff_pins AS sp
+               JOIN stampies_identity.users AS u ON u.id = sp.user_id
+               JOIN stampies_identity.merchant_memberships AS mm
+                 ON mm.merchant_id = sp.merchant_id AND mm.issuer = $2 AND mm.subject = sp.user_id::text
+               WHERE sp.merchant_id = $1 AND mm.status = 'active'
+               ORDER BY (sp.user_id = $3) DESC, sp.updated_at DESC
+               FOR UPDATE`;
+          const queryParams = explicitUserId
+            ? [merchant.id, explicitUserId, oidcIssuer.issuer]
+            : [merchant.id, oidcIssuer.issuer, ctx.user.id];
+          const pinRes = await client.query(querySql, queryParams);
+          if (pinRes.rows.length === 0) {
+            return { status: 404, code: 'PIN_NOT_SET', message: 'No PIN configured for this store. Set a staff PIN in Team & Staff RBAC first.' };
           }
           const nowMs = clock();
-          if (row.locked_until && new Date(row.locked_until).getTime() > nowMs) {
+          let anyLocked = false;
+          for (const row of pinRes.rows) {
+            if (row.locked_until && new Date(row.locked_until).getTime() > nowMs) {
+              anyLocked = true;
+              continue;
+            }
+            if (verifyPin(pin, row.pin_hash)) {
+              await client.query(
+                'UPDATE stampies_identity.staff_pins SET failed_attempts = 0, locked_until = NULL, updated_at = $3 WHERE merchant_id = $1 AND user_id = $2',
+                [merchant.id, row.user_id, now().toISOString()],
+              );
+              return {
+                status: 200,
+                body: { verified: true, member: { id: row.user_id, name: row.name, role: row.role } },
+              };
+            }
+          }
+          const penalizeRow = pinRes.rows.find((r) => r.user_id === (explicitUserId || ctx.user.id)) || pinRes.rows[0];
+          if (penalizeRow.locked_until && new Date(penalizeRow.locked_until).getTime() > nowMs) {
             return { status: 429, code: 'PIN_LOCKED', message: 'PIN is temporarily locked due to failed attempts.' };
           }
-          if (verifyPin(pin, row.pin_hash)) {
-            await client.query(
-              'UPDATE stampies_identity.staff_pins SET failed_attempts = 0, locked_until = NULL, updated_at = $3 WHERE merchant_id = $1 AND user_id = $2',
-              [merchant.id, targetUserId, now().toISOString()],
-            );
-            return {
-              status: 200,
-              body: { verified: true, member: { id: row.user_id, name: row.name, role: row.role } },
-            };
-          }
-          const nextAttempts = Number(row.failed_attempts) + 1;
+          const nextAttempts = Number(penalizeRow.failed_attempts) + 1;
           const lockUntil = nextAttempts >= PIN_MAX_ATTEMPTS
             ? new Date(nowMs + PIN_LOCKOUT_SECONDS * 1000).toISOString()
             : null;
           await client.query(
             'UPDATE stampies_identity.staff_pins SET failed_attempts = $3, locked_until = $4, updated_at = $5 WHERE merchant_id = $1 AND user_id = $2',
-            [merchant.id, targetUserId, nextAttempts, lockUntil, now().toISOString()],
+            [merchant.id, penalizeRow.user_id, nextAttempts, lockUntil, now().toISOString()],
           );
-          if (lockUntil) {
+          if (lockUntil || anyLocked) {
             return { status: 429, code: 'PIN_LOCKED', message: 'Too many failed PIN attempts. Locked for 60 seconds.' };
           }
           return { status: 401, code: 'INVALID_PIN', message: 'Incorrect PIN.' };
@@ -1672,6 +1689,20 @@ export async function createPlatformServer({
           return t ? t.slice(0, max) : null;
         };
 
+        const optMediaUrl = (val) => {
+          if (val === null || val === '') return null;
+          if (typeof val !== 'string') return null;
+          const t = val.trim();
+          if (!t) return null;
+          if (!/^(https?:\/\/|data:image\/)/i.test(t) || t.length > 200000) {
+            throw Object.assign(new Error('Media URL must be an https:// URL or compact image data URI.'), {
+              status: 400,
+              code: 'INVALID_MEDIA_URL',
+            });
+          }
+          return t;
+        };
+
         const updated = await withTransaction(async (client) => {
           const curRes = await client.query(
             'SELECT * FROM stampies_loyalty.programs WHERE merchant_id = $1 AND id = $2 FOR UPDATE',
@@ -1699,8 +1730,8 @@ export async function createPlatformServer({
           const nextCooldown = has('cooldownSeconds') && Number.isInteger(body.cooldownSeconds) && body.cooldownSeconds >= 0 && body.cooldownSeconds <= 86400 ? body.cooldownSeconds : Number(cur.cooldown_seconds);
           const nextColor = has('brandColor') && HEX_COLOR_RE.test(body.brandColor || '') ? body.brandColor : cur.brand_color;
           const nextCover = has('coverStyle') && cleanText(body.coverStyle, 64) ? cleanText(body.coverStyle, 64) : cur.cover_style;
-          const nextLogo = has('logoUrl') ? optStr(body.logoUrl, 1000) : cur.logo_url;
-          const nextPhoto = has('photoUrl') ? optStr(body.photoUrl, 1000) : cur.photo_url;
+          const nextLogo = has('logoUrl') ? optMediaUrl(body.logoUrl) : cur.logo_url;
+          const nextPhoto = has('photoUrl') ? optMediaUrl(body.photoUrl) : cur.photo_url;
           const nextMenu = has('menuUrl') ? optStr(body.menuUrl, 500) : cur.menu_url;
           const nextWifiSsid = has('wifiSsid') ? optStr(body.wifiSsid, 120) : cur.wifi_ssid;
           const nextWifiPass = has('wifiPassword') ? optStr(body.wifiPassword, 120) : cur.wifi_password;
@@ -1808,10 +1839,13 @@ export async function createPlatformServer({
           return errorResponse(400, 'INVALID_COUNTER_QR', 'Valid locationId, programId, and kind (enroll|checkin) are required.');
         }
         const progRes = await pool.query(
-          'SELECT public_code FROM stampies_loyalty.programs WHERE id = $1 AND merchant_id = $2',
+          'SELECT public_code, status FROM stampies_loyalty.programs WHERE id = $1 AND merchant_id = $2',
           [programId, merchant.id],
         );
         if (progRes.rows.length !== 1) return errorResponse(404, 'PROGRAM_NOT_FOUND', 'Program not found.');
+        if (progRes.rows[0].status !== 'active') {
+          return errorResponse(409, 'PROGRAM_NOT_PUBLISHED', 'Publish your loyalty program before generating a Counter QR.');
+        }
         const code = randomBytes(18).toString('base64url');
         const expiresAt = new Date(clock() + COUNTER_QR_TTL_MS).toISOString();
         await pool.query(
@@ -1877,7 +1911,7 @@ export async function createPlatformServer({
            JOIN stampies_loyalty.programs AS p ON p.id = m.program_id
            JOIN stampies_identity.merchants AS mer ON mer.id = m.merchant_id
            LEFT JOIN stampies_identity.merchant_profiles AS mp ON mp.merchant_id = mer.id
-           WHERE m.merchant_id = $1 AND ${byUuid ? 'm.id = $2' : 'm.pass_id = $2'}`,
+           WHERE m.merchant_id = $1 AND ${byUuid ? 'm.id = $2' : '(m.pass_id = $2 OR m.card_token = $2)'}`,
           [merchant.id, passLookup],
         );
         if (res.rows.length !== 1) return errorResponse(404, 'PASS_NOT_FOUND', 'Pass not found.');
@@ -1978,9 +2012,15 @@ export async function createPlatformServer({
               [card.id],
             );
             if (recentRes.rows.length === 1) {
+              const cooldownMs = Number(program.cooldown_seconds) * 1000;
               const elapsedMs = at.getTime() - new Date(recentRes.rows[0].created_at).getTime();
-              if (elapsedMs < Number(program.cooldown_seconds) * 1000) {
-                throw Object.assign(new Error('Stamp cooldown is active.'), { status: 429, code: 'COOLDOWN' });
+              if (elapsedMs < cooldownMs) {
+                const retryAfterSeconds = Math.max(1, Math.ceil((cooldownMs - elapsedMs) / 1000));
+                throw Object.assign(new Error('Stamp cooldown is active.'), {
+                  status: 429,
+                  code: 'COOLDOWN',
+                  details: { retryAfterSeconds },
+                });
               }
             }
             next = Math.min(target, previous + stampCount);
@@ -2354,10 +2394,12 @@ export async function createPlatformServer({
             kind: e.event_type,
             type: e.event_type,
             method: e.method,
+            delta: Number(e.next_balance) - Number(e.previous_balance),
             previousBalance: Number(e.previous_balance),
             nextBalance: Number(e.next_balance),
             locationName: e.location_name || null,
             staffName: e.staff_name || 'Staff',
+            reason: e.audit_reason || null,
             auditReason: e.audit_reason || null,
             createdAt: new Date(e.created_at).toISOString(),
           })),
@@ -3010,7 +3052,7 @@ export async function createPlatformServer({
       return errorResponse(404, 'NOT_FOUND', 'Route not found.');
     } catch (err) {
       if (err && typeof err.status === 'number' && typeof err.code === 'string') {
-        return errorResponse(err.status, err.code, err.message);
+        return errorResponse(err.status, err.code, err.message, err.details);
       }
       log(`Unhandled API error on ${method} ${pathname}: ${err?.message || 'unknown'}`);
       return errorResponse(500, 'INTERNAL_ERROR', 'Internal server error.');

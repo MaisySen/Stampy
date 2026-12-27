@@ -253,8 +253,8 @@ async function main() {
     await step("GET /p/:publicCode (SSR) & /api/v1/public/programs/:publicCode", async () => {
       const ssrRes = await request(`/p/${encodeURIComponent(publicCode)}`);
       assert(ssrRes.status === 200, `SSR enroll expected 200, got ${ssrRes.status}`);
-      assert(ssrRes.text.includes(`Stampies E2E Coffee ${runId.slice(-4)}`), "SSR enroll missing real business name");
-      assert(!ssrRes.text.includes("Loading business..."), "SSR enroll still contains Loading business placeholder");
+      assert(String(ssrRes.data).includes(`Stampies E2E Coffee ${runId.slice(-4)}`), "SSR enroll missing real business name");
+      assert(!String(ssrRes.data).includes("Loading business..."), "SSR enroll still contains Loading business placeholder");
 
       const badRes = await request(`/p/nonexistent-code-${runId}`);
       assert(badRes.status === 404, `unknown publicCode expected 404, got ${badRes.status}`);
@@ -301,9 +301,9 @@ async function main() {
         htmlRes.contentType.includes("text/html"),
         `expected text/html, got ${htmlRes.contentType}`,
       );
-      assert(htmlRes.text.includes("Alice E2E"), "SSR card missing customer name");
-      assert(htmlRes.text.includes("<svg"), "SSR card missing server-rendered QR SVG");
-      assert(!htmlRes.text.includes("Loading QR..."), "SSR card still contains Loading QR placeholder");
+      assert(String(htmlRes.data).includes("Alice E2E"), "SSR card missing customer name");
+      assert(String(htmlRes.data).includes("<svg"), "SSR card missing server-rendered QR SVG");
+      assert(!String(htmlRes.data).includes("Loading QR..."), "SSR card still contains Loading QR placeholder");
 
       const jsonRes = await request(`/api/v1/public/cards/${encodeURIComponent(customer1.passToken)}`);
       assert(jsonRes.status === 200, `public card JSON expected 200, got ${jsonRes.status}`);
@@ -329,7 +329,7 @@ async function main() {
         getRes.contentType.includes("application/vnd.apple.pkpass"),
         `expected pkpass content-type, got ${getRes.contentType}`,
       );
-      const getBytes = Buffer.from(getRes.binary);
+      const getBytes = Buffer.from(getRes.data);
       assert(getBytes.length > 2000 && getBytes[0] === 0x50 && getBytes[1] === 0x4b, "invalid pkpass zip on GET");
       // Mint a fresh grant via public cards for the POST /wallet/apple test below.
       const refreshed = await request(`/api/v1/public/cards/${encodeURIComponent(customer1.passToken)}`);

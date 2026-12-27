@@ -118,6 +118,8 @@ export function ProgramScreen({
 
   const isPublished =
     program.status === "active" || program.status === "published";
+  const canEditProgram =
+    merchant.role === "owner" || merchant.role === "admin";
 
   async function handleTogglePublish() {
     if (!program) return;
@@ -218,7 +220,7 @@ export function ProgramScreen({
             ]}
           >
             <Text style={[styles.statusText, { color: statusColor }]}>
-              {program.status.toUpperCase()}
+              {isPublished ? "LIVE" : program.status.toUpperCase()}
             </Text>
           </View>
         </View>
@@ -238,25 +240,27 @@ export function ProgramScreen({
         </View>
 
         <View style={styles.actionGrid}>
-          <TouchableOpacity
-            accessibilityRole="button"
-            onPress={onOpenBuilder}
-            style={[
-              styles.primaryBtn,
-              { backgroundColor: theme.colors.lavender, flex: 1 },
-            ]}
-          >
-            <Ionicons
-              name="color-palette-outline"
-              size={18}
-              color={theme.colors.darkText}
-            />
-            <Text
-              style={[styles.primaryBtnText, { color: theme.colors.darkText }]}
+          {canEditProgram ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={onOpenBuilder}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: theme.colors.lavender, flex: 1 },
+              ]}
             >
-              Edit Pass
-            </Text>
-          </TouchableOpacity>
+              <Ionicons
+                name="color-palette-outline"
+                size={18}
+                color={theme.colors.darkText}
+              />
+              <Text
+                style={[styles.primaryBtnText, { color: theme.colors.darkText }]}
+              >
+                Edit Pass
+              </Text>
+            </TouchableOpacity>
+          ) : null}
 
           <TouchableOpacity
             accessibilityRole="button"
@@ -308,43 +312,45 @@ export function ProgramScreen({
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            accessibilityRole="button"
-            disabled={togglingStatus}
-            onPress={() => void handleTogglePublish()}
-            style={[
-              styles.secondaryBtn,
-              {
-                backgroundColor: theme.colors.surface2,
-                borderColor: theme.colors.border,
-                flex: 1,
-              },
-            ]}
-          >
-            {togglingStatus ? (
-              <ActivityIndicator size="small" color={theme.colors.text} />
-            ) : (
-              <>
-                <Ionicons
-                  name={
-                    program.status === "published"
-                      ? "pause-circle-outline"
-                      : "rocket-outline"
-                  }
-                  size={18}
-                  color={theme.colors.text}
-                />
-                <Text
-                  style={[
-                    styles.secondaryBtnText,
-                    { color: theme.colors.text },
-                  ]}
-                >
-                  {program.status === "published" ? "Pause" : "Publish"}
-                </Text>
-              </>
-            )}
-          </TouchableOpacity>
+          {canEditProgram ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              disabled={togglingStatus}
+              onPress={() => void handleTogglePublish()}
+              style={[
+                styles.secondaryBtn,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  flex: 1,
+                },
+              ]}
+            >
+              {togglingStatus ? (
+                <ActivityIndicator size="small" color={theme.colors.text} />
+              ) : (
+                <>
+                  <Ionicons
+                    name={
+                      isPublished
+                        ? "pause-circle-outline"
+                        : "rocket-outline"
+                    }
+                    size={18}
+                    color={theme.colors.text}
+                  />
+                  <Text
+                    style={[
+                      styles.secondaryBtnText,
+                      { color: theme.colors.text },
+                    ]}
+                  >
+                    {isPublished ? "Pause" : "Publish"}
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -573,20 +579,34 @@ export function ProgramScreen({
 
         <TouchableOpacity
           accessibilityRole="button"
-          disabled={savingRules}
+          disabled={savingRules || !canEditProgram}
           onPress={() => void handleSaveRules()}
           style={[
             styles.primaryBtn,
-            { backgroundColor: theme.colors.lavender, marginTop: 4 },
+            {
+              backgroundColor: canEditProgram
+                ? theme.colors.lavender
+                : theme.colors.surface2,
+              marginTop: 4,
+            },
           ]}
         >
           {savingRules ? (
             <ActivityIndicator color={theme.colors.darkText} />
           ) : (
             <Text
-              style={[styles.primaryBtnText, { color: theme.colors.darkText }]}
+              style={[
+                styles.primaryBtnText,
+                {
+                  color: canEditProgram
+                    ? theme.colors.darkText
+                    : theme.colors.faint,
+                },
+              ]}
             >
-              Save Fraud & Automation Rules
+              {canEditProgram
+                ? "Save Fraud & Automation Rules"
+                : "Owner/Admin Required to Edit Rules"}
             </Text>
           )}
         </TouchableOpacity>

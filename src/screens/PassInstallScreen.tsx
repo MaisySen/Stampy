@@ -69,7 +69,9 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
           setStatusMessage("Opened Google Wallet Save URL.");
         } else {
           await openExternalUrl(enrolled.cardUrl);
-          setStatusMessage("Opened your live web pass card.");
+          setStatusMessage(
+            "Opened your live Digital Web Pass card (Google Wallet issuer is not configured on this server).",
+          );
         }
         return;
       }
@@ -209,7 +211,7 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
                       { color: theme.colors.darkText },
                     ]}
                   >
-                    Save to Google Wallet
+                    Open Wallet / Digital Pass
                   </Text>
                 </>
               )}

@@ -178,7 +178,17 @@ export function OnboardingScreen({
           coverStyle,
         },
       });
-      onComplete(res);
+      let finalProgram = res.program;
+      try {
+        const published = await apiClient.publishProgram(
+          res.merchant.businessId,
+          res.program.id,
+        );
+        finalProgram = published.program;
+      } catch {
+        // Non-fatal: merchant can still publish from Pass tab
+      }
+      onComplete({ ...res, program: finalProgram });
     } catch (e) {
       setError(
         e instanceof ApiError
@@ -487,7 +497,7 @@ export function OnboardingScreen({
             <View style={styles.stepperCard}>
               <View>
                 <Text style={[styles.label, { color: theme.colors.muted }]}>
-                  STAMPS TO REWARD (2-20)
+                  STAMPS TO REWARD (4-12)
                 </Text>
                 <Text style={[styles.stepperNum, { color: theme.colors.text }]}>
                   {target} stamps
@@ -496,7 +506,7 @@ export function OnboardingScreen({
               <View style={styles.stepperBtns}>
                 <TouchableOpacity
                   accessibilityLabel="Decrease target"
-                  onPress={() => setTarget((t) => Math.max(2, t - 1))}
+                  onPress={() => setTarget((t) => Math.max(4, t - 1))}
                   style={[
                     styles.stepBtn,
                     {
@@ -509,7 +519,7 @@ export function OnboardingScreen({
                 </TouchableOpacity>
                 <TouchableOpacity
                   accessibilityLabel="Increase target"
-                  onPress={() => setTarget((t) => Math.min(20, t + 1))}
+                  onPress={() => setTarget((t) => Math.min(12, t + 1))}
                   style={[
                     styles.stepBtn,
                     {
@@ -730,7 +740,7 @@ export function OnboardingScreen({
                 photoUrl: "",
               }}
               stamps={Math.min(3, target)}
-              qrValue="https://stampies.fintex.au/join/preview"
+              qrValue={`${apiClient.getBaseUrl()}/p/preview`}
             />
           </View>
         ) : null}

@@ -274,3 +274,85 @@ test("StampiesApiClient refreshes tokens on 401 and retries once", async () => {
   assert.equal(meAttempts, 2);
   assert.equal(session.getAccessToken(), "fresh_tok");
 });
+
+test("StampiesApiClient preserves COOLDOWN retryAfterSeconds and customer detail event delta/reason", async () => {
+  const storage = createMemoryTokenStorage();
+  const session = new AuthSessionManager(storage);
+  await session.setFromAuthPayload({
+    accessToken: "tok_live",
+    refreshToken: "ref_live",
+    expiresIn: 3600,
+  });
+
+  const client = createApiClient({
+    baseUrl: "https://api.stampies.test",
+    sessionManager: session,
+    fetchImpl: async (url) => {
+      if (url.includes("/customers/mem_1")) {
+        return {
+          status: 200,
+          ok: true,
+          text: async () =>
+            JSON.stringify({
+              customer: {
+                membershipId: "mem_1",
+                passId: "stp_1",
+                customerName: "Sam",
+                stamps: 2,
+                target: 8,
+                state: "active",
+                totalVisits: 2,
+                lastVisitAt: "2026-12-28T00:00:00Z",
+                birthdayMonth: null,
+                birthdayDay: null,
+                marketingOptIn: false,
+                walletConnected: false,
+              },
+              events: [
+                {
+                  id: "ev_1",
+                  kind: "stamp",
+                  method: "Staff",
+                  delta: 1,
+                  staffName: "Owner",
+                  reason: "Missed scan",
+                  createdAt: "2026-12-28T00:00:00Z",
+                },
+              ],
+            }),
+        };
+      }
+      return {
+        status: 429,
+        ok: false,
+        text: async () =>
+          JSON.stringify({
+            error: {
+              code: "COOLDOWN",
+              message: "Stamp cooldown is active.",
+              details: { retryAfterSeconds: 58 },
+            },
+          }),
+      };
+    },
+  });
+
+  const detail = await client.getCustomerDetail("biz_1", "mem_1");
+  assert.equal(detail.events[0].delta, 1);
+  assert.equal(detail.events[0].reason, "Missed scan");
+
+  await assert.rejects(
+    () =>
+      client.issueStamp({
+        businessId: "biz_1",
+        passId: "stp_1",
+        locationId: "loc_1",
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof ApiError);
+      assert.equal(err.code, "COOLDOWN");
+      assert.equal(err.details?.retryAfterSeconds, 58);
+      return true;
+    },
+  );
+});

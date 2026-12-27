@@ -448,14 +448,25 @@ export function AnalyticsScreen({
                     label: "UNIQUE VISITORS",
                     value: String(analytics.uniqueVisitors),
                   },
-                  { label: "REPEAT RATE", value: `${analytics.repeatRate}%` },
+                  {
+                    label: "REPEAT RATE",
+                    value: `${Math.round(
+                      analytics.repeatRate <= 1
+                        ? analytics.repeatRate * 100
+                        : analytics.repeatRate,
+                    )}%`,
+                  },
                   {
                     label: "REDEMPTIONS",
                     value: String(analytics.redemptionCount),
                   },
                   {
                     label: "REDEEM RATE",
-                    value: `${analytics.redemptionRate}%`,
+                    value: `${Math.round(
+                      analytics.redemptionRate <= 1
+                        ? analytics.redemptionRate * 100
+                        : analytics.redemptionRate,
+                    )}%`,
                   },
                 ].map((kpi) => (
                   <View
