@@ -1,6 +1,7 @@
 /* Interactive Sample Pass & Pricing Calculator for Stampies Landing Page */
 (function () {
   function initLanding() {
+    const UI = window.StampiesUI;
     const grid = document.getElementById("demo-stamp-grid");
     const status = document.getElementById("demo-status");
     const badge = document.getElementById("demo-badge");
@@ -12,20 +13,26 @@
     const target = 8;
     let stamps = 5;
 
-    function renderStamps() {
+    function renderStamps(freshIndex) {
       if (!grid) return;
+      const iconHtml = UI && UI.stampIconSvg ? UI.stampIconSvg() : "&#10003;";
       grid.innerHTML = "";
       for (let i = 1; i <= target; i++) {
         const dot = document.createElement("div");
-        dot.className = "pass-stamp-dot" + (i <= stamps ? " is-filled" : "");
-        dot.innerHTML = i <= stamps ? "<span>&#10003;</span>" : `<span>${i}</span>`;
+        const filled = i <= stamps;
+        dot.className =
+          "pass-stamp-dot" +
+          (filled ? " is-filled" : "") +
+          (freshIndex === i ? " is-fresh" : "");
+        dot.innerHTML = filled ? `<span>${iconHtml}</span>` : `<span>${i}</span>`;
         grid.appendChild(dot);
       }
       if (status) {
-        status.textContent = `${stamps} / ${target} stamps`;
+        status.textContent = `${stamps} / ${target}`;
       }
       if (badge) {
-        badge.textContent = stamps >= target ? "Reward Ready" : "Active";
+        const left = Math.max(0, target - stamps);
+        badge.textContent = left === 0 ? "Reward ready" : `${left} to go`;
       }
     }
 
@@ -35,30 +42,36 @@
 
     if (addBtn) {
       addBtn.addEventListener("click", () => {
-        stamps = stamps >= target ? 0 : stamps + 1;
-        renderStamps();
+        if (stamps >= target) {
+          stamps = 1;
+        } else {
+          stamps += 1;
+        }
+        renderStamps(stamps);
       });
     }
 
     if (resetBtn) {
       resetBtn.addEventListener("click", () => {
         stamps = 0;
-        renderStamps();
+        renderStamps(-1);
       });
     }
 
-    document.querySelectorAll("[data-demo-color]").forEach((btn) => {
+    const swatches = document.querySelectorAll("[data-demo-color]");
+    swatches.forEach((btn) => {
       btn.addEventListener("click", () => {
-        const hex = btn.getAttribute("data-demo-color") || "#C9B8FF";
-        if (card && window.StampiesUI) {
-          const { ink } = window.StampiesUI.pickInkForHex(hex);
+        const hex = btn.getAttribute("data-demo-color") || "#154734";
+        swatches.forEach((b) => b.classList.toggle("is-active", b === btn));
+        if (card && UI) {
+          const { ink } = UI.pickInkForHex(hex);
           card.style.setProperty("--brand-color", hex);
           card.style.setProperty("--brand-ink", ink);
         }
       });
     });
 
-    renderStamps();
+    renderStamps(-1);
 
     // Pricing calculator (A$39 ex GST first location, A$25 ex GST extra, -20% annual, +10% AU GST)
     let cycle = "month";
@@ -96,7 +109,7 @@
         document.querySelectorAll("[data-billing-cycle]").forEach((b) => {
           const active = b.getAttribute("data-billing-cycle") === cycle;
           b.setAttribute("aria-pressed", active ? "true" : "false");
-          b.className = active ? "btn btn-hero btn-sm" : "btn btn-secondary btn-sm";
+          b.classList.toggle("is-active", active);
         });
         updatePricing();
       });

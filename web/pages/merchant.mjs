@@ -5,7 +5,6 @@ export function renderMerchantAppPage({ apiBase = "", routePath = "/app" } = {})
     <section class="container">
       <div id="app-root" aria-live="polite">
         <div class="card" style="max-width: 480px; margin: 24px auto;">
-          <p class="eyebrow">Stampies Merchant Dashboard</p>
           <h1 class="page-title">Loading workspace...</h1>
           <p class="muted mb-0">Connecting to Stampies API.</p>
         </div>

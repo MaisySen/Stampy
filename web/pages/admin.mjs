@@ -5,7 +5,6 @@ export function renderAdminPage({ apiBase = "", routePath = "/admin" } = {}) {
     <section class="container">
       <div id="admin-root" aria-live="polite">
         <div class="card" style="max-width: 480px; margin: 24px auto;">
-          <p class="eyebrow">Stampies Platform Super-Admin</p>
           <h1 class="page-title">Loading admin console...</h1>
           <p class="muted mb-0">Verifying platform administrator session.</p>
         </div>

@@ -1,5 +1,7 @@
 import { escapeAttr, escapeHtml, renderPage } from "../layout.mjs";
 
+const APPLE_WALLET_ICON = `<svg width="18" height="14" viewBox="0 0 22 16" fill="none" aria-hidden="true"><rect x="1" y="1" width="20" height="14" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M1 5.5h20" stroke="currentColor" stroke-width="1.4"/><path d="M1 8.5h6.5a3.5 3.5 0 0 0 7 0H21" stroke="currentColor" stroke-width="1.4"/></svg>`;
+
 export function renderEnrollPage({ publicCode, apiBase = "" } = {}) {
   const safeCode = escapeHtml(publicCode);
   const bodyHtml = `
@@ -14,44 +16,57 @@ export function renderEnrollPage({ publicCode, apiBase = "" } = {}) {
 
       <div id="portal-error" class="alert alert-error hidden" role="alert"></div>
 
-      <div class="card">
-        <div class="row-between">
-          <span class="eyebrow mb-0">Digital Loyalty Card</span>
-          <span class="badge badge-accent" id="enroll-category">Loading...</span>
-        </div>
-
-        <div class="pass-card mt-2" id="enroll-card-preview" style="--brand-color: #C9B8FF; --brand-ink: #17171E;">
+      <div class="pass-stage">
+        <div class="pass-card" id="enroll-card-preview" style="--brand-color: #154734; --brand-ink: #FFFFFF;">
           <div class="pass-card-header">
             <div>
-              <div class="caption" id="enroll-business-name" style="color: inherit; opacity: 0.8;">Loading business...</div>
-              <strong id="enroll-reward-text" style="font-size: 1.2rem;">Loyalty Reward</strong>
+              <div class="pass-merchant-name" id="enroll-business-name">Loading business...</div>
+              <span class="pass-field-label" id="enroll-category">Loyalty Card</span>
             </div>
-            <span class="badge" id="enroll-target-badge" style="background: rgba(23,23,30,0.14); color: inherit; border: none;">0 / 8</span>
+            <div class="pass-header-metric">
+              <span class="pass-field-label">Stamps</span>
+              <span class="pass-field-value tabular" id="enroll-target-badge">0 / 8</span>
+            </div>
           </div>
-          <div class="pass-stamp-grid" id="enroll-stamp-grid" aria-hidden="true"></div>
-          <p class="small mb-0" style="opacity: 0.82;">Zero app download. Save to Apple Wallet, Google Wallet, or Web.</p>
-        </div>
 
-        <form id="enroll-form" class="mt-3" novalidate>
-          <p class="small muted">
+          <div class="pass-stamp-strip">
+            <div class="pass-stamp-grid" id="enroll-stamp-grid" aria-hidden="true"></div>
+          </div>
+
+          <div class="pass-fields-row mb-0">
+            <div>
+              <span class="pass-field-label">Reward</span>
+              <span class="pass-field-value" id="enroll-reward-text">Loyalty Reward</span>
+            </div>
+            <div style="text-align: right;">
+              <span class="pass-field-label">Format</span>
+              <span class="pass-field-value">Apple &amp; Google Wallet</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-3">
+        <form id="enroll-form" novalidate>
+          <p class="small muted mt-0">
             All details below are optional. You can join anonymously and start collecting stamps right away.
           </p>
 
           <div class="field">
-            <label for="enroll-name">First Name (optional)</label>
+            <label for="enroll-name">First name (optional)</label>
             <input id="enroll-name" name="customerName" class="input" type="text" maxlength="60" autocomplete="given-name" placeholder="e.g. Alex">
           </div>
 
           <div class="grid grid-2">
             <div class="field">
-              <label for="enroll-bday-day">Birthday Day (optional)</label>
+              <label for="enroll-bday-day">Birthday day</label>
               <select id="enroll-bday-day" name="birthdayDay" class="select">
                 <option value="">Day</option>
                 ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}
               </select>
             </div>
             <div class="field">
-              <label for="enroll-bday-month">Birthday Month (optional)</label>
+              <label for="enroll-bday-month">Birthday month</label>
               <select id="enroll-bday-month" name="birthdayMonth" class="select">
                 <option value="">Month</option>
                 <option value="1">January</option>
@@ -93,12 +108,13 @@ export function renderEnrollPage({ publicCode, apiBase = "" } = {}) {
           </button>
         </form>
 
-        <div id="enroll-success" class="stack mt-3 hidden" aria-live="polite">
+        <div id="enroll-success" class="stack hidden" aria-live="polite">
           <div class="alert alert-success mb-0">
-            <strong>Your card is ready!</strong> Choose how you would like to keep it handy.
+            <strong>Your card is ready.</strong> Save it to your phone wallet or open your live web pass.
           </div>
-          <button type="button" class="btn btn-hero btn-block hidden" id="btn-apple-wallet">
-            Add to Apple Wallet
+          <button type="button" class="btn btn-wallet-apple btn-block hidden" id="btn-apple-wallet">
+            ${APPLE_WALLET_ICON}
+            <span>Add to Apple Wallet</span>
           </button>
           <button type="button" class="btn btn-secondary btn-block hidden" id="btn-google-wallet">
             Add to Google Wallet
@@ -109,12 +125,12 @@ export function renderEnrollPage({ publicCode, apiBase = "" } = {}) {
         </div>
       </div>
 
-      <p class="caption mt-2" style="text-align: center;">Program code: <span class="tabular">${safeCode}</span></p>
+      <p class="caption mt-2" style="text-align: center;">Program code: <span class="mono">${safeCode}</span></p>
     </section>
   `;
 
   return renderPage({
-    title: `Join Loyalty Program - Stampies`,
+    title: "Join Loyalty Program - Stampies",
     description: "Join this digital loyalty stamp card with zero app download.",
     surface: "portal",
     apiBase,
@@ -138,37 +154,53 @@ export function renderCardPage({ passToken, apiBase = "" } = {}) {
 
       <div id="portal-error" class="alert alert-error hidden" role="alert"></div>
 
-      <div class="card">
-        <div class="pass-card" id="live-pass-card" style="--brand-color: #C9B8FF; --brand-ink: #17171E;">
+      <div class="pass-stage">
+        <div class="pass-card" id="live-pass-card" style="--brand-color: #154734; --brand-ink: #FFFFFF;">
           <div class="pass-card-header">
             <div>
-              <div class="caption" id="card-business-name" style="color: inherit; opacity: 0.8;">Loading...</div>
-              <strong id="card-reward-text" style="font-size: 1.2rem;">Loyalty Card</strong>
+              <div class="pass-merchant-name" id="card-business-name">Loading...</div>
+              <span class="pass-field-label" id="card-customer-name">Member Pass</span>
             </div>
-            <span class="badge" id="card-state-badge" style="background: rgba(23,23,30,0.14); color: inherit; border: none;">Active</span>
+            <div class="pass-header-metric">
+              <span class="pass-field-label">Stamps</span>
+              <span class="pass-field-value tabular" id="card-balance">0 / 8</span>
+            </div>
           </div>
 
-          <div class="row-between">
-            <div class="metric-lg tabular" id="card-balance">0 / 8</div>
-            <span class="small" id="card-customer-name"></span>
+          <div class="pass-stamp-strip">
+            <div class="pass-stamp-grid" id="card-stamp-grid" aria-label="Stamp progress"></div>
           </div>
 
-          <div class="pass-stamp-grid" id="card-stamp-grid" aria-label="Stamp progress"></div>
+          <div class="pass-fields-row">
+            <div>
+              <span class="pass-field-label">Reward</span>
+              <span class="pass-field-value" id="card-reward-text">Loyalty Card</span>
+            </div>
+            <div style="text-align: right;">
+              <span class="pass-field-label">Status</span>
+              <span class="pass-field-value" id="card-state-badge">Active</span>
+            </div>
+          </div>
 
-          <div style="display: flex; justify-content: center; margin-top: 14px;">
+          <div class="pass-barcode-foot">
             <div class="qr-frame">
-              <div id="card-qr"></div>
-              <span class="caption tabular" id="card-pass-id" style="color: #525260;">Loading QR...</span>
+              <div class="pass-qr-box" id="card-qr"></div>
+              <span class="pass-serial" id="card-pass-id">Loading QR...</span>
             </div>
           </div>
         </div>
+      </div>
 
-        <div id="card-state-banner" class="alert mt-2 hidden" role="status"></div>
+      <div id="card-state-banner" class="alert mt-3 hidden" role="status"></div>
 
-        <div class="stack mt-3">
+      <div class="card mt-3">
+        <div class="stack">
           <div class="grid grid-2">
             <button type="button" class="btn btn-primary" id="card-refresh">Refresh Balance</button>
-            <button type="button" class="btn btn-hero hidden" id="card-apple-wallet">Re-add to Apple Wallet</button>
+            <button type="button" class="btn btn-wallet-apple hidden" id="card-apple-wallet">
+              ${APPLE_WALLET_ICON}
+              <span>Re-add to Apple Wallet</span>
+            </button>
             <button type="button" class="btn btn-secondary hidden" id="card-google-wallet">Add to Google Wallet</button>
           </div>
 
@@ -213,11 +245,8 @@ export function renderPreferencesPage({ passToken, apiBase = "" } = {}) {
 
       <div class="card">
         <div class="row-between">
-          <div>
-            <p class="eyebrow mb-0">Zero-Login Privacy Controls</p>
-            <h1 class="page-title mb-0" style="font-size: 1.5rem;">Card Preferences</h1>
-          </div>
-          <a class="btn btn-ghost btn-sm" href="${escapeAttr(safeCardHref)}">Back to Card</a>
+          <h1 class="page-title mb-0" style="font-size: 1.45rem;">Card Preferences</h1>
+          <a class="btn btn-secondary btn-sm" href="${escapeAttr(safeCardHref)}">Back to Card</a>
         </div>
         <p class="small muted mt-1" id="pref-business-label">Loading business details...</p>
 
@@ -235,20 +264,20 @@ export function renderPreferencesPage({ passToken, apiBase = "" } = {}) {
 
         <form id="pref-form" class="mt-3" novalidate>
           <div class="field">
-            <label for="pref-name">First Name</label>
+            <label for="pref-name">First name</label>
             <input id="pref-name" class="input" type="text" maxlength="60">
           </div>
 
           <div class="grid grid-2">
             <div class="field">
-              <label for="pref-bday-day">Birthday Day</label>
+              <label for="pref-bday-day">Birthday day</label>
               <select id="pref-bday-day" class="select">
                 <option value="">Not set</option>
                 ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}
               </select>
             </div>
             <div class="field">
-              <label for="pref-bday-month">Birthday Month</label>
+              <label for="pref-bday-month">Birthday month</label>
               <select id="pref-bday-month" class="select">
                 <option value="">Not set</option>
                 <option value="1">January</option>
@@ -280,7 +309,7 @@ export function renderPreferencesPage({ passToken, apiBase = "" } = {}) {
           </button>
         </form>
 
-        <div class="card-inner mt-3" style="border-color: color-mix(in srgb, var(--red) 40%, transparent);">
+        <div class="card-inner mt-3" style="border-color: color-mix(in srgb, var(--red) 35%, transparent);">
           <strong style="color: var(--red);">Delete Pass &amp; Personal Data</strong>
           <p class="caption mt-1">
             Permanently deletes this loyalty pass, stamp balance, and any personal details stored for it. This cannot be undone.

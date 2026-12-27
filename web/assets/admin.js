@@ -98,7 +98,6 @@
   function renderLoginGate() {
     return `
       <div class="card" style="max-width: 460px; margin: 24px auto;">
-        <p class="eyebrow">Fintex Australia Internal</p>
         <h1 class="page-title">Super-Admin Sign In</h1>
         ${renderBanner()}
         ${state.session && !state.isPlatformAdmin ? `
@@ -126,14 +125,14 @@
     return `
       <div class="stack">
         <div>
-          <p class="eyebrow mb-0">Platform Overview (A01)</p>
           <h2 class="page-title mb-0">Stampies Fleet Health</h2>
+          <p class="small muted mb-0">Platform overview across all active Australian merchants.</p>
         </div>
-        <div class="grid grid-4">
-          <div class="card"><span class="caption">Total Merchants</span><div class="metric-lg tabular mt-1">${Number(o.totalMerchants ?? o.merchants ?? 0)}</div></div>
-          <div class="card"><span class="caption">Active Passes</span><div class="metric-lg tabular mt-1">${Number(o.activePasses ?? o.passes ?? 0)}</div></div>
-          <div class="card"><span class="caption">Stamps (30d)</span><div class="metric-lg tabular mt-1">${Number(o.stamps30d ?? o.stampsTotal ?? 0)}</div></div>
-          <div class="card"><span class="caption">MRR (AUD ex GST)</span><div class="metric-lg tabular mt-1">A$${Number(o.mrrAudExGst ?? 0).toFixed(0)}</div></div>
+        <div class="metric-strip">
+          <div class="metric-cell"><span class="caption">Total Merchants</span><div class="metric-lg tabular mt-1">${Number(o.totalMerchants ?? o.merchants ?? 0)}</div></div>
+          <div class="metric-cell"><span class="caption">Active Passes</span><div class="metric-lg tabular mt-1">${Number(o.activePasses ?? o.passes ?? 0)}</div></div>
+          <div class="metric-cell"><span class="caption">Stamps (30d)</span><div class="metric-lg tabular mt-1">${Number(o.stamps30d ?? o.stampsTotal ?? 0)}</div></div>
+          <div class="metric-cell"><span class="caption">MRR (AUD ex GST)</span><div class="metric-lg tabular mt-1">A$${Number(o.mrrAudExGst ?? 0).toFixed(0)}</div></div>
         </div>
       </div>
     `;
@@ -144,7 +143,6 @@
       <div class="stack">
         <div class="row-between">
           <div>
-            <p class="eyebrow mb-0">Merchants Directory (A02)</p>
             <h2 class="page-title mb-0">Businesses &amp; Trials</h2>
           </div>
           <form id="admin-merchant-search" class="row">
@@ -198,7 +196,6 @@
     return `
       <div class="stack">
         <div>
-          <p class="eyebrow mb-0">Wallet &amp; APNs Health (A03)</p>
           <h2 class="page-title mb-0">Apple PassKit &amp; Google Wallet</h2>
         </div>
 
@@ -236,7 +233,6 @@
     return `
       <div class="stack">
         <div>
-          <p class="eyebrow mb-0">Fraud Monitor (A04)</p>
           <h2 class="page-title mb-0">Velocity &amp; Abuse Signals</h2>
         </div>
         <div class="card">
@@ -246,7 +242,7 @@
               <tbody>
                 ${state.fraud.length === 0
                   ? `<tr><td colspan="4" class="muted">No active fraud alerts.</td></tr>`
-                  : state.fraud.map((f) => `<tr><td>${UI.escapeHtml(f.reason || f.type || "anomaly")}</td><td>${UI.escapeHtml(f.businessName || f.businessId || "")}</td><td><span class="badge badge-amber">${UI.escapeHtml(f.severity || "medium")}</span></td><td class="tabular">${UI.escapeHtml(f.createdAt || "")}</td></tr>`).join("")}
+                  : state.fraud.map((f) => `<tr><td>${UI.escapeHtml(f.reason || f.type || "anomaly")}</td><td>${UI.escapeHtml(f.businessName || f.businessId || "")}</td><td><span class="badge badge-amber">${UI.escapeHtml(f.severity || "medium")}</span></td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(f.createdAt))}</td></tr>`).join("")}
               </tbody>
             </table>
           </div>
@@ -259,7 +255,6 @@
     return `
       <div class="stack">
         <div>
-          <p class="eyebrow mb-0">DSAR &amp; Privacy Queue (A05)</p>
           <h2 class="page-title mb-0">APP Access &amp; Deletion Requests</h2>
         </div>
         <div class="card">
@@ -269,7 +264,7 @@
               <tbody>
                 ${state.dsar.length === 0
                   ? `<tr><td colspan="4" class="muted">No pending DSAR requests.</td></tr>`
-                  : state.dsar.map((d) => `<tr><td>${UI.escapeHtml(d.kind || d.type || "deletion")}</td><td>${UI.escapeHtml(d.subject || d.email || d.id || "")}</td><td><span class="badge badge-accent">${UI.escapeHtml(d.status || "open")}</span></td><td class="tabular">${UI.escapeHtml(d.createdAt || "")}</td></tr>`).join("")}
+                  : state.dsar.map((d) => `<tr><td>${UI.escapeHtml(d.kind || d.type || "deletion")}</td><td>${UI.escapeHtml(d.subject || d.email || d.id || "")}</td><td><span class="badge badge-accent">${UI.escapeHtml(d.status || "open")}</span></td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(d.createdAt))}</td></tr>`).join("")}
               </tbody>
             </table>
           </div>
@@ -282,7 +277,6 @@
     return `
       <div class="stack">
         <div>
-          <p class="eyebrow mb-0">Feature Flags &amp; Audit Log (A06)</p>
           <h2 class="page-title mb-0">Platform Controls</h2>
         </div>
 
@@ -320,7 +314,7 @@
               <tbody>
                 ${state.auditLogs.length === 0
                   ? `<tr><td colspan="4" class="muted">No admin audit logs recorded.</td></tr>`
-                  : state.auditLogs.slice(0, 25).map((l) => `<tr><td>${UI.escapeHtml(l.action || "")}</td><td>${UI.escapeHtml(l.actorEmail || l.actorId || "")}</td><td>${UI.escapeHtml(l.reason || "")}</td><td class="tabular">${UI.escapeHtml(l.createdAt || "")}</td></tr>`).join("")}
+                  : state.auditLogs.slice(0, 25).map((l) => `<tr><td>${UI.escapeHtml(l.action || "")}</td><td>${UI.escapeHtml(l.actorEmail || l.actorId || "")}</td><td>${UI.escapeHtml(l.reason || "")}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(l.createdAt))}</td></tr>`).join("")}
               </tbody>
             </table>
           </div>

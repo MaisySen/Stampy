@@ -2,9 +2,10 @@ import React, { createContext, useContext, useMemo, useState } from "react";
 import { StyleSheet, useColorScheme, type TextStyle } from "react-native";
 
 /**
- * Orbix theme for Stampies.
- * Dark near-black background or crisp light surface. Soft lavender, pink,
- * peach gradient. Huge numerals with tabular-nums. Rounded 24 to 28px cards.
+ * Counterpress theme for Stampies.
+ * Warm stoneware light mode (#F5F2EB) and roastery slate dark mode (#111110),
+ * Stamp Forest (#154734) / Eucalyptus (#4EC492) primary accent, crisp 16px radii,
+ * and tabular-nums alignment.
  */
 
 export type ThemeMode = "dark" | "light" | "system";
@@ -30,53 +31,53 @@ export interface ThemeColors {
 }
 
 export const colors = {
-  background: "#0A0A0F",
-  surface: "#16161D",
-  surface2: "#1E1E28",
-  border: "#26262F",
-  text: "#F5F5F7",
-  muted: "#9C9CA8",
-  faint: "#6E6E78",
-  lavender: "#C9B8FF",
-  lavenderDeep: "#A78BFA",
-  pink: "#FFB3D9",
-  peach: "#FFD9A8",
-  green: "#3DDC97",
-  red: "#FF7A7A",
-  darkText: "#17171E",
+  background: "#111110",
+  surface: "#191917",
+  surface2: "#222220",
+  border: "#2C2C28",
+  text: "#F4F1EA",
+  muted: "#A8A29E",
+  faint: "#8C867F",
+  lavender: "#4EC492",
+  lavenderDeep: "#36A878",
+  pink: "#E86F51",
+  peach: "#E8B15C",
+  green: "#4EC492",
+  red: "#F27269",
+  darkText: "#0B1D15",
   white: "#FFFFFF",
   pill: "#FFFFFF",
 } as const;
 
 export const lightColors: ThemeColors = {
-  background: "#F5F5F9",
+  background: "#F5F2EB",
   surface: "#FFFFFF",
-  surface2: "#ECECF3",
-  border: "#DCDCE6",
-  text: "#14141B",
-  muted: "#57576A",
-  faint: "#78788C",
-  lavender: "#DDD3FF",
-  lavenderDeep: "#6D4AFF",
-  pink: "#FFB3D9",
-  peach: "#FFD9A8",
-  green: "#117A47",
-  red: "#D92D20",
-  darkText: "#17171E",
+  surface2: "#ECE7DD",
+  border: "#DDD6C8",
+  text: "#141413",
+  muted: "#57534E",
+  faint: "#756F68",
+  lavender: "#154734",
+  lavenderDeep: "#154734",
+  pink: "#C24124",
+  peach: "#D99B52",
+  green: "#156644",
+  red: "#B42318",
+  darkText: "#FFFFFF",
   white: "#FFFFFF",
-  pill: "#16161D",
+  pill: "#141413",
 };
 
 export const gradientHero: readonly [string, string, string] = [
-  colors.lavender,
-  colors.pink,
-  colors.peach,
+  "#EDE6D8",
+  "#E6DFD0",
+  "#DDD5C4",
 ];
 
 export const gradientChart: readonly [string, string, string] = [
-  colors.lavenderDeep,
-  colors.pink,
-  colors.peach,
+  "#154734",
+  "#2A7B5C",
+  "#4EC492",
 ];
 
 export interface AppTheme {
@@ -136,9 +137,9 @@ export const spacing = {
   screen: 20,
   card: 16,
   gap: 12,
-  radiusCard: 26,
-  radiusInner: 18,
-  radiusPill: 999,
+  radiusCard: 16,
+  radiusInner: 12,
+  radiusPill: 10,
   touchMin: 48,
 } as const;
 

@@ -135,7 +135,7 @@ test("XSS payloads in route params and apiBase are safely HTML-escaped", async (
   assert.equal(escapeHtml(`<img src=x onerror="alert('x')">`), "&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt;");
 });
 
-test("Orbix styles.css defines Dark default, Light mode tokens, tabular-nums, 48px touch targets, and print stylesheet", async () => {
+test("Counterpress styles.css defines Light default, Dark parity tokens, self-hosted fonts, tabular-nums, 48px touch targets, and print stylesheet", async () => {
   const res = await router(new Request("https://stampies.au/assets/styles.css"));
   assert.ok(res);
   assert.equal(res.status, 200);
@@ -144,23 +144,29 @@ test("Orbix styles.css defines Dark default, Light mode tokens, tabular-nums, 48
   const css = await res.text();
 
   for (const token of [
-    "#0A0A0F",
-    "#16161D",
-    "#1E1E28",
-    "#26262F",
-    "#C9B8FF",
-    "#FFB3D9",
-    "#FFD9A8",
-    "#F6F4EF",
+    "#F5F2EB",
     "#FFFFFF",
-    "#17171E",
-    "#6D4AFF",
+    "#141413",
+    "#154734",
+    "#C24124",
+    "#111110",
+    "#191917",
+    "#4EC492",
+    "Bricolage Grotesque",
+    "Hanken Grotesk",
     "tabular-nums",
     "--touch-min: 48px",
     "@media print",
   ]) {
     assert.ok(css.includes(token), `Expected CSS token ${token}`);
   }
+
+  const fontRes = await router(new Request("https://stampies.au/assets/fonts/bricolage-grotesque-700.woff2"));
+  assert.ok(fontRes);
+  assert.equal(fontRes.status, 200);
+  assert.match(fontRes.headers.get("content-type") || "", /font\/woff2/);
+  const fontBuf = Buffer.from(await fontRes.arrayBuffer());
+  assert.equal(fontBuf.subarray(0, 4).toString("ascii"), "wOF2");
 });
 
 test("All static JS assets serve cleanly and path traversal returns null", async () => {

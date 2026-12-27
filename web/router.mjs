@@ -35,13 +35,21 @@ const ASSET_MAP = new Map([
   ["/assets/portal.js", { file: "portal.js", type: "application/javascript; charset=utf-8" }],
   ["/assets/app.js", { file: "app.js", type: "application/javascript; charset=utf-8" }],
   ["/assets/admin.js", { file: "admin.js", type: "application/javascript; charset=utf-8" }],
+  ["/assets/fonts/bricolage-grotesque-700.woff2", { file: "fonts/bricolage-grotesque-700.woff2", type: "font/woff2", binary: true }],
+  ["/assets/fonts/bricolage-grotesque-800.woff2", { file: "fonts/bricolage-grotesque-800.woff2", type: "font/woff2", binary: true }],
+  ["/assets/fonts/hanken-grotesk-400.woff2", { file: "fonts/hanken-grotesk-400.woff2", type: "font/woff2", binary: true }],
+  ["/assets/fonts/hanken-grotesk-500.woff2", { file: "fonts/hanken-grotesk-500.woff2", type: "font/woff2", binary: true }],
+  ["/assets/fonts/hanken-grotesk-600.woff2", { file: "fonts/hanken-grotesk-600.woff2", type: "font/woff2", binary: true }],
+  ["/assets/fonts/hanken-grotesk-700.woff2", { file: "fonts/hanken-grotesk-700.woff2", type: "font/woff2", binary: true }],
+  ["/assets/fonts/jetbrains-mono-500.woff2", { file: "fonts/jetbrains-mono-500.woff2", type: "font/woff2", binary: true }],
 ]);
 
 const assetCache = new Map();
 
-function readAsset(fileName) {
+function readAsset(fileName, binary = false) {
   if (!assetCache.has(fileName)) {
-    assetCache.set(fileName, readFileSync(join(ASSETS_DIR, fileName), "utf8"));
+    const fullPath = join(ASSETS_DIR, fileName);
+    assetCache.set(fileName, binary ? readFileSync(fullPath) : readFileSync(fullPath, "utf8"));
   }
   return assetCache.get(fileName);
 }
@@ -79,11 +87,11 @@ export function createWebRouter({ origin, apiBase } = {}) {
     // Static assets (strict allowlist)
     const asset = ASSET_MAP.get(pathname);
     if (asset) {
-      const content = readAsset(asset.file);
+      const content = readAsset(asset.file, Boolean(asset.binary));
       const headers = buildSecurityHeaders({
         apiBase: safeApiBase,
         contentType: asset.type,
-        cacheControl: "public, max-age=300",
+        cacheControl: asset.binary ? "public, max-age=86400" : "public, max-age=300",
       });
       return new Response(isHead ? null : content, { status: 200, headers });
     }

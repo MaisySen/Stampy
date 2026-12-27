@@ -1,7 +1,9 @@
 /**
- * Shared HTML escaping, security headers, and Orbix page layout shell
+ * Shared HTML escaping, security headers, and Counterpress layout shell
  * for all 4 Stampies web surfaces.
  */
+
+const BRAND_MARK_SVG = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="4" stroke="currentColor" stroke-width="1.8"/><circle cx="7.5" cy="7.5" r="1.5" fill="currentColor"/><circle cx="12.5" cy="7.5" r="1.5" fill="currentColor"/><circle cx="7.5" cy="12.5" r="1.5" fill="currentColor"/><path d="M11.1 12.5l1.1 1.1 2.2-2.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 export function escapeHtml(value) {
   return String(value ?? "")
@@ -16,7 +18,7 @@ export function escapeAttr(value) {
   return escapeHtml(value).replace(/`/g, "&#96;");
 }
 
-export function sanitizeHexColor(value, fallback = "#C9B8FF") {
+export function sanitizeHexColor(value, fallback = "#154734") {
   const str = String(value ?? "").trim();
   if (/^#[0-9a-fA-F]{6}$/.test(str)) {
     return str;
@@ -84,33 +86,31 @@ export function renderPage({
     })
     .join("");
 
+  const themeToggleHtml = `<button type="button" class="btn-icon theme-toggle" data-theme-toggle aria-label="Switch color theme" aria-pressed="false" title="Toggle Light or Dark mode"><span class="theme-toggle-label" data-theme-label>Dark</span></button>`;
+
   const headerHtml = hideChrome
     ? `<header class="topbar topbar-minimal no-print">
         <div class="container topbar-inner">
           <a class="brand" href="/" aria-label="Stampies home">
-            <span class="brand-mark" aria-hidden="true">S</span>
+            <span class="brand-mark" aria-hidden="true">${BRAND_MARK_SVG}</span>
             <span class="brand-name">Stampies</span>
           </a>
           <div class="topbar-actions">
-            <button type="button" class="btn-icon theme-toggle" data-theme-toggle aria-label="Switch color theme" aria-pressed="false" title="Toggle Dark or Light mode">
-              <span class="theme-toggle-label" data-theme-label>Light</span>
-            </button>
+            ${themeToggleHtml}
           </div>
         </div>
       </header>`
     : `<header class="topbar no-print">
         <div class="container topbar-inner">
           <a class="brand" href="/" aria-label="Stampies home">
-            <span class="brand-mark" aria-hidden="true">S</span>
+            <span class="brand-mark" aria-hidden="true">${BRAND_MARK_SVG}</span>
             <span class="brand-name">Stampies</span>
           </a>
           <nav class="nav-links" aria-label="Primary navigation">
             ${navItemsHtml}
           </nav>
           <div class="topbar-actions">
-            <button type="button" class="btn-icon theme-toggle" data-theme-toggle aria-label="Switch color theme" aria-pressed="false" title="Toggle Dark or Light mode">
-              <span class="theme-toggle-label" data-theme-label>Light</span>
-            </button>
+            ${themeToggleHtml}
           </div>
         </div>
       </header>`;
@@ -120,7 +120,7 @@ export function renderPage({
     : `<footer class="site-footer no-print">
         <div class="container footer-inner">
           <div class="footer-brand">
-            <span class="brand-mark brand-mark-sm" aria-hidden="true">S</span>
+            <span class="brand-mark brand-mark-sm" aria-hidden="true">${BRAND_MARK_SVG}</span>
             <span>${escapeHtml(footerNote)}</span>
           </div>
           <div class="footer-links">
@@ -137,12 +137,12 @@ export function renderPage({
     .join("\n  ");
 
   return `<!doctype html>
-<html lang="en-AU" data-theme="dark">
+<html lang="en-AU" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="${safeDesc}">
-  <meta name="theme-color" content="#0A0A0F">
+  <meta name="theme-color" content="#F5F2EB">
   <meta name="stampies-config" content="${configJson}">
   <title>${safeTitle}</title>
   <link rel="stylesheet" href="/assets/styles.css">

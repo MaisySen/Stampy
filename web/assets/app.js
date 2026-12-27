@@ -24,8 +24,8 @@
       target: 8,
       dailyLimit: 3,
       cooldownSeconds: 60,
-      brandColor: "#C9B8FF",
-      coverStyle: "orbix",
+      brandColor: "#154734",
+      coverStyle: "classic",
     },
     analyticsRange: "30d",
     analytics: null,
@@ -185,8 +185,7 @@
   function renderAuthView() {
     const mode = state.authMode;
     return `
-      <div class="card" style="max-width: 480px; margin: 16px auto;">
-        <p class="eyebrow">Stampies Merchant Portal</p>
+      <div class="card" style="max-width: 460px; margin: 16px auto;">
         <h1 class="page-title">${mode === "signup" ? "Start your 1-month free trial" : mode === "forgot" ? "Reset password" : "Sign in to your workspace"}</h1>
         ${renderBannerHtml()}
 
@@ -253,12 +252,11 @@
     const w = state.wizard;
     const step = state.wizardStep;
     return `
-      <div class="card" style="max-width: 640px; margin: 16px auto;">
+      <div class="card" style="max-width: 620px; margin: 16px auto;">
         <div class="row-between">
-          <p class="eyebrow mb-0">4-Step Merchant Onboarding</p>
+          <h1 class="page-title mb-0">Set up your loyalty program</h1>
           <span class="badge badge-accent tabular">Step ${step} / 4</span>
         </div>
-        <h1 class="page-title mt-1">Set up your loyalty program</h1>
         ${renderBannerHtml()}
 
         <form id="wizard-form" class="mt-2">
@@ -330,7 +328,7 @@
               <div class="field">
                 <label for="wiz-cover">Cover style</label>
                 <select id="wiz-cover" class="select">
-                  ${["orbix", "minimal", "bold", "gradient"]
+                  ${["classic", "minimal", "bold", "editorial"]
                     .map((s) => `<option value="${s}" ${w.coverStyle === s ? "selected" : ""}>${s}</option>`)
                     .join("")}
                 </select>
@@ -372,31 +370,32 @@
       <div class="stack">
         <div class="row-between">
           <div>
-            <p class="eyebrow mb-0">Analytics &amp; Performance (W05)</p>
             <h2 class="page-title mb-0">${UI.escapeHtml(state.detail?.merchant?.name || "Workspace")}</h2>
           </div>
           <div class="row">
-            ${["7d", "30d", "90d", "all"]
-              .map((r) => `<button type="button" class="btn ${state.analyticsRange === r ? "btn-primary" : "btn-secondary"} btn-sm" data-range="${r}">${r.toUpperCase()}</button>`)
-              .join("")}
+            <div class="segmented" role="group" aria-label="Analytics range">
+              ${["7d", "30d", "90d", "all"]
+                .map((r) => `<button type="button" class="segmented-btn ${state.analyticsRange === r ? "is-active" : ""}" data-range="${r}">${r.toUpperCase()}</button>`)
+                .join("")}
+            </div>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-export-csv">Export CSV</button>
           </div>
         </div>
 
-        <div class="grid grid-4">
-          <div class="card">
+        <div class="metric-strip">
+          <div class="metric-cell">
             <span class="caption">Stamps Given</span>
             <div class="metric-lg tabular mt-1">${Number(a.stampsGiven || 0)}</div>
           </div>
-          <div class="card">
+          <div class="metric-cell">
             <span class="caption">Active Passes</span>
             <div class="metric-lg tabular mt-1">${Number(a.activePasses || 0)}</div>
           </div>
-          <div class="card">
+          <div class="metric-cell">
             <span class="caption">Repeat Rate</span>
             <div class="metric-lg tabular mt-1">${Math.round(Number(a.repeatRate || 0) * 100)}%</div>
           </div>
-          <div class="card">
+          <div class="metric-cell">
             <span class="caption">Redemptions</span>
             <div class="metric-lg tabular mt-1">${Number(a.redemptionCount || 0)}</div>
           </div>
@@ -412,7 +411,7 @@
               ? `<p class="muted small">No stamp activity yet in this range.</p>`
               : series
                   .map((pt) => {
-                    const pct = Math.max(6, Math.round(((Number(pt.stamps) || 0) / maxVal) * 130));
+                    const pct = Math.max(8, Math.round(((Number(pt.stamps) || 0) / maxVal) * 124));
                     return `<div class="chart-col"><span class="caption tabular">${Number(pt.stamps) || 0}</span><div class="chart-bar" style="height: ${pct}px;"></div><span class="caption">${UI.escapeHtml(pt.label || pt.date || "")}</span></div>`;
                   })
                   .join("")}
@@ -430,7 +429,7 @@
                 ${(a.recent || []).length === 0
                   ? `<tr><td colspan="4" class="muted">No recent events.</td></tr>`
                   : (a.recent || [])
-                      .map((ev) => `<tr><td>${UI.escapeHtml(ev.kind || ev.type || "stamp")}</td><td>${UI.escapeHtml(ev.method || "QR")}</td><td>${UI.escapeHtml(ev.customerName || ev.passId || "Guest")}</td><td class="tabular">${UI.escapeHtml(ev.createdAt || "")}</td></tr>`)
+                      .map((ev) => `<tr><td>${UI.escapeHtml(ev.kind || ev.type || "stamp")}</td><td>${UI.escapeHtml(ev.method || "QR")}</td><td>${UI.escapeHtml(ev.customerName || ev.passId || "Guest")}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(ev.createdAt))}</td></tr>`)
                       .join("")}
               </tbody>
             </table>
@@ -445,22 +444,21 @@
       id: "",
       rewardText: "Free Regular Coffee",
       target: 8,
-      brandColor: "#C9B8FF",
-      coverStyle: "orbix",
+      brandColor: "#154734",
+      coverStyle: "classic",
       publicCode: "",
     };
-    const bg = /^#[0-9a-fA-F]{6}$/.test(program.brandColor || "") ? program.brandColor : "#C9B8FF";
+    const bg = /^#[0-9a-fA-F]{6}$/.test(program.brandColor || "") ? program.brandColor : "#154734";
     const contrast = UI.pickInkForHex(bg);
     const ratioLabel = `${contrast.ratio.toFixed(2)}:1 ${contrast.ratio >= 7 ? "WCAG AAA" : contrast.ratio >= 4.5 ? "WCAG AA" : "Low Contrast"}`;
     const badgeCls = contrast.ratio >= 4.5 ? "badge-green" : "badge-amber";
+    const iconHtml = UI.stampIconSvg ? UI.stampIconSvg() : "&#10003;";
+    const presets = ["#154734", "#2B1D14", "#9E3A24", "#1C2E4A", "#1F2421", "#3B5E4D"];
 
     return `
       <div class="stack">
         <div class="row-between">
-          <div>
-            <p class="eyebrow mb-0">Desktop Pass Studio (W04)</p>
-            <h2 class="page-title mb-0">Design &amp; Publish Pass</h2>
-          </div>
+          <h2 class="page-title mb-0">Pass Studio</h2>
           <span class="badge ${badgeCls} tabular" id="studio-contrast-badge">${UI.escapeHtml(ratioLabel)}</span>
         </div>
 
@@ -476,15 +474,23 @@
                 <input id="studio-target" class="input tabular" type="number" min="2" max="20" value="${Number(program.target || 8)}">
               </div>
               <div class="field">
-                <label for="studio-color">Brand color</label>
+                <label for="studio-color">Brand colour</label>
                 <input id="studio-color" class="input" type="color" value="${UI.escapeHtml(bg)}">
+              </div>
+            </div>
+            <div class="field">
+              <label>Curated palette</label>
+              <div class="swatch-row">
+                ${presets
+                  .map((hex) => `<button type="button" class="swatch-btn ${bg.toLowerCase() === hex.toLowerCase() ? "is-active" : ""}" data-studio-swatch="${hex}" aria-label="Select colour ${hex}"><span class="swatch-dot" style="background: ${hex};"></span></button>`)
+                  .join("")}
               </div>
             </div>
             <div class="field">
               <label for="studio-cover">Cover style</label>
               <select id="studio-cover" class="select">
-                ${["orbix", "minimal", "bold", "gradient"]
-                  .map((s) => `<option value="${s}" ${(program.coverStyle || "orbix") === s ? "selected" : ""}>${s}</option>`)
+                ${["classic", "minimal", "bold", "editorial", "orbix"]
+                  .map((s) => `<option value="${s}" ${(program.coverStyle || "classic") === s ? "selected" : ""}>${s}</option>`)
                   .join("")}
               </select>
             </div>
@@ -501,27 +507,40 @@
 
           <div class="card">
             <div class="row-between">
-              <span class="caption">Live Wallet Preview</span>
-              <div class="row">
+              <span class="small muted">Live Wallet Preview</span>
+              <div class="segmented" role="group" aria-label="Wallet format">
                 ${["apple", "google", "web"]
-                  .map((p) => `<button type="button" class="btn ${state.studioPreview === p ? "btn-primary" : "btn-ghost"} btn-sm" data-studio-preview="${p}">${p.toUpperCase()}</button>`)
+                  .map((p) => `<button type="button" class="segmented-btn ${state.studioPreview === p ? "is-active" : ""}" data-studio-preview="${p}">${p.charAt(0).toUpperCase() + p.slice(1)}</button>`)
                   .join("")}
               </div>
             </div>
-            <div class="pass-card mt-2" id="studio-live-card" style="--brand-color: ${UI.escapeHtml(bg)}; --brand-ink: ${UI.escapeHtml(contrast.ink)};">
-              <div class="pass-card-header">
-                <div>
-                  <div class="caption" style="color: inherit; opacity: 0.8;">${UI.escapeHtml((state.detail?.merchant?.name || "BUSINESS").toUpperCase())}</div>
-                  <strong id="studio-preview-reward" style="font-size: 1.15rem;">${UI.escapeHtml(program.rewardText || "Free Reward")}</strong>
+            <div class="pass-stage mt-3">
+              <div class="pass-card" id="studio-live-card" style="--brand-color: ${UI.escapeHtml(bg)}; --brand-ink: ${UI.escapeHtml(contrast.ink)};">
+                <div class="pass-card-header">
+                  <div>
+                    <div class="pass-merchant-name">${UI.escapeHtml(state.detail?.merchant?.name || "Your Business")}</div>
+                    <span class="pass-field-label">${state.studioPreview.toUpperCase()} WALLET</span>
+                  </div>
+                  <div class="pass-header-metric">
+                    <span class="pass-field-label">Stamps</span>
+                    <span class="pass-field-value tabular">3 / ${Number(program.target || 8)}</span>
+                  </div>
                 </div>
-                <span class="badge" style="background: rgba(23,23,30,0.14); color: inherit; border: none;">${state.studioPreview.toUpperCase()}</span>
-              </div>
-              <div class="pass-stamp-grid">
-                ${Array.from({ length: Math.min(12, Number(program.target || 8)) }, (_, i) => `<div class="pass-stamp-dot ${i < 3 ? "is-filled" : ""}"><span>${i < 3 ? "&#10003;" : i + 1}</span></div>`).join("")}
-              </div>
-              <div class="row-between">
-                <span class="small tabular">3 / ${Number(program.target || 8)} stamps</span>
-                <span class="caption" style="color: inherit; opacity: 0.78;">Auto-contrasted ink</span>
+                <div class="pass-stamp-strip">
+                  <div class="pass-stamp-grid">
+                    ${Array.from({ length: Math.min(12, Number(program.target || 8)) }, (_, i) => `<div class="pass-stamp-dot ${i < 3 ? "is-filled" : ""}"><span>${i < 3 ? iconHtml : i + 1}</span></div>`).join("")}
+                  </div>
+                </div>
+                <div class="pass-fields-row mb-0">
+                  <div>
+                    <span class="pass-field-label">Reward</span>
+                    <span class="pass-field-value" id="studio-preview-reward">${UI.escapeHtml(program.rewardText || "Free Reward")}</span>
+                  </div>
+                  <div style="text-align: right;">
+                    <span class="pass-field-label">Contrast</span>
+                    <span class="pass-field-value">Auto ink</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -540,10 +559,7 @@
     return `
       <div class="stack">
         <div class="row-between no-print">
-          <div>
-            <p class="eyebrow mb-0">Printable Counter Kit Generator (W02)</p>
-            <h2 class="page-title mb-0">Counter QR Signage</h2>
-          </div>
+          <h2 class="page-title mb-0">Counter QR Signage</h2>
           <div class="row">
             <button type="button" class="btn btn-secondary btn-sm" id="kit-generate">Generate Fresh Counter QR</button>
             <button type="button" class="btn btn-primary btn-sm" id="kit-print">Print Counter Kit</button>
@@ -551,21 +567,23 @@
         </div>
 
         <div class="row no-print">
-          <button type="button" class="btn ${state.kitLayout === "kit-a4" ? "btn-primary" : "btn-secondary"} btn-sm" data-kit-layout="kit-a4">A4 Poster</button>
-          <button type="button" class="btn ${state.kitLayout === "kit-a5" ? "btn-primary" : "btn-secondary"} btn-sm" data-kit-layout="kit-a5">A5 Counter Stand</button>
-          <button type="button" class="btn ${state.kitLayout === "kit-tent" ? "btn-primary" : "btn-secondary"} btn-sm" data-kit-layout="kit-tent">Table-Tent</button>
+          <div class="segmented" role="group" aria-label="Print size">
+            <button type="button" class="segmented-btn ${state.kitLayout === "kit-a4" ? "is-active" : ""}" data-kit-layout="kit-a4">A4 Poster</button>
+            <button type="button" class="segmented-btn ${state.kitLayout === "kit-a5" ? "is-active" : ""}" data-kit-layout="kit-a5">A5 Stand</button>
+            <button type="button" class="segmented-btn ${state.kitLayout === "kit-tent" ? "is-active" : ""}" data-kit-layout="kit-tent">Table-Tent</button>
+          </div>
           <select id="kit-location" class="select" style="width: auto; min-width: 180px;">
             ${locations.map((l) => `<option value="${UI.escapeHtml(l.id)}">${UI.escapeHtml(l.name)}</option>`).join("")}
           </select>
         </div>
 
         <div class="kit-preview ${UI.escapeHtml(state.kitLayout)}" id="kit-print-area">
-          <p class="eyebrow" style="color: #6D4AFF;">${UI.escapeHtml((state.detail?.merchant?.name || "Stampies Partner").toUpperCase())}</p>
-          <h3 class="page-title" style="color: #17171E;">Scan to Collect Stamps</h3>
-          <p style="color: #525260; margin-top: 0;">${UI.escapeHtml(program.rewardText || "Collect stamps for a free reward")} - Zero app download.</p>
+          <p class="small" style="color: #154734; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin: 0 0 6px;">${UI.escapeHtml(state.detail?.merchant?.name || "Stampies Partner")}</p>
+          <h3 class="page-title" style="color: #141413;">Scan to Collect Stamps</h3>
+          <p style="color: #57534E; margin-top: 0;">${UI.escapeHtml(program.rewardText || "Collect stamps for a free reward")} - Zero app download.</p>
           <div id="kit-qr-svg" style="display: flex; justify-content: center; margin: 20px 0;"></div>
-          <p class="small" style="color: #525260; word-break: break-all;">${UI.escapeHtml(qrUrl)}</p>
-          <p class="caption" style="color: #6E6E7C;">Apple Wallet - Google Wallet - Instant Web Pass - Powered by Stampies</p>
+          <p class="small mono" style="color: #57534E; word-break: break-all;">${UI.escapeHtml(qrUrl)}</p>
+          <p class="caption" style="color: #756F68;">Apple Wallet - Google Wallet - Instant Web Pass - Powered by Stampies</p>
         </div>
       </div>
     `;
@@ -577,8 +595,7 @@
     return `
       <div class="stack">
         <div>
-          <p class="eyebrow mb-0">Web Counter Stamper (W03)</p>
-          <h2 class="page-title mb-0">Stamp &amp; Redeem at the Counter</h2>
+          <h2 class="page-title mb-0">Web Counter Stamper</h2>
         </div>
 
         <div class="grid grid-2">
@@ -627,10 +644,7 @@
     return `
       <div class="stack">
         <div class="row-between">
-          <div>
-            <p class="eyebrow mb-0">Members &amp; Win-Back</p>
-            <h2 class="page-title mb-0">Customers</h2>
-          </div>
+          <h2 class="page-title mb-0">Customers</h2>
           <form id="customer-search-form" class="row">
             <input id="customer-query" class="input" style="width: 210px;" type="search" value="${UI.escapeHtml(state.customerQuery)}" placeholder="Search name or pass">
             <select id="customer-filter" class="select" style="width: auto;">
@@ -684,7 +698,6 @@
     return `
       <div class="stack">
         <div>
-          <p class="eyebrow mb-0">Billing &amp; Subscriptions (W01)</p>
           <h2 class="page-title mb-0">Subscription &amp; AU GST</h2>
         </div>
 
@@ -695,7 +708,7 @@
               <strong style="font-size: 1.4rem; text-transform: uppercase;">${UI.escapeHtml(b.plan || "trial")}</strong>
               <span class="badge badge-accent tabular">${Number(b.locationsUsed || 1)} / ${Number(b.locationQuota || 1)} locations</span>
             </div>
-            ${b.trialEndsAt ? `<p class="small muted mt-2">Free trial ends: <span class="tabular">${UI.escapeHtml(b.trialEndsAt)}</span></p>` : ""}
+            ${b.trialEndsAt ? `<p class="small muted mt-2">Free trial ends: <span class="tabular">${UI.escapeHtml(UI.formatAuDate(b.trialEndsAt))}</span></p>` : ""}
             <div class="mt-3">
               <button type="button" class="btn btn-secondary btn-block" id="btn-stripe-portal">Manage Billing in Stripe Portal</button>
             </div>
@@ -731,8 +744,7 @@
     return `
       <div class="stack">
         <div>
-          <p class="eyebrow mb-0">Workspace Administration (W06)</p>
-          <h2 class="page-title mb-0">Locations, Team, Audit &amp; Account</h2>
+          <h2 class="page-title mb-0">Locations, Team &amp; Account</h2>
         </div>
 
         <div class="grid grid-2">
@@ -786,7 +798,7 @@
               <tbody>
                 ${state.auditLogs.length === 0
                   ? `<tr><td colspan="3" class="muted">No audit events recorded yet.</td></tr>`
-                  : state.auditLogs.slice(0, 15).map((l) => `<tr><td>${UI.escapeHtml(l.action || l.event || "")}</td><td>${UI.escapeHtml(l.actorEmail || l.actorId || "System")}</td><td class="tabular">${UI.escapeHtml(l.createdAt || "")}</td></tr>`).join("")}
+                  : state.auditLogs.slice(0, 15).map((l) => `<tr><td>${UI.escapeHtml(l.action || l.event || "")}</td><td>${UI.escapeHtml(l.actorEmail || l.actorId || "System")}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(l.createdAt))}</td></tr>`).join("")}
               </tbody>
             </table>
           </div>
@@ -1115,22 +1127,32 @@
     });
 
     const studioColor = document.getElementById("studio-color");
-    if (studioColor) {
-      studioColor.addEventListener("input", () => {
-        const hex = studioColor.value;
-        const c = UI.pickInkForHex(hex);
-        const card = document.getElementById("studio-live-card");
-        const badge = document.getElementById("studio-contrast-badge");
-        if (card) {
-          card.style.setProperty("--brand-color", hex);
-          card.style.setProperty("--brand-ink", c.ink);
-        }
-        if (badge) {
-          badge.textContent = `${c.ratio.toFixed(2)}:1 ${c.ratio >= 7 ? "WCAG AAA" : c.ratio >= 4.5 ? "WCAG AA" : "Low Contrast"}`;
-          badge.className = `badge tabular ${c.ratio >= 4.5 ? "badge-green" : "badge-amber"}`;
-        }
+    function applyStudioColor(hex) {
+      if (studioColor) studioColor.value = hex;
+      const c = UI.pickInkForHex(hex);
+      const card = document.getElementById("studio-live-card");
+      const badge = document.getElementById("studio-contrast-badge");
+      if (card) {
+        card.style.setProperty("--brand-color", hex);
+        card.style.setProperty("--brand-ink", c.ink);
+      }
+      if (badge) {
+        badge.textContent = `${c.ratio.toFixed(2)}:1 ${c.ratio >= 7 ? "WCAG AAA" : c.ratio >= 4.5 ? "WCAG AA" : "Low Contrast"}`;
+        badge.className = `badge tabular ${c.ratio >= 4.5 ? "badge-green" : "badge-amber"}`;
+      }
+      document.querySelectorAll("[data-studio-swatch]").forEach((b) => {
+        b.classList.toggle("is-active", (b.getAttribute("data-studio-swatch") || "").toLowerCase() === hex.toLowerCase());
       });
     }
+    if (studioColor) {
+      studioColor.addEventListener("input", () => applyStudioColor(studioColor.value));
+    }
+    document.querySelectorAll("[data-studio-swatch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const hex = btn.getAttribute("data-studio-swatch");
+        if (hex) applyStudioColor(hex);
+      });
+    });
 
     const studioForm = document.getElementById("studio-form");
     if (studioForm) {

@@ -4,8 +4,8 @@ const PUBLIC_NAV = [
   { href: "/#how-it-works", label: "How it works" },
   { href: "/#pricing", label: "Pricing" },
   { href: "/support", label: "Support" },
-  { href: "/app", label: "Sign In" },
-  { href: "/app?mode=signup", label: "Start Free Trial", primary: true },
+  { href: "/app", label: "Sign in" },
+  { href: "/app?mode=signup", label: "Start free trial", primary: true },
 ];
 
 export function renderLandingPage({ apiBase = "" } = {}) {
@@ -13,126 +13,157 @@ export function renderLandingPage({ apiBase = "" } = {}) {
     <section class="container">
       <div class="hero-grid">
         <div>
-          <p class="eyebrow">Built for Australian local businesses</p>
-          <h1 class="hero-title">Digital loyalty stamp cards in Apple Wallet, Google Wallet &amp; Web.</h1>
+          <h1 class="hero-title">Digital stamp cards that live in Apple Wallet.</h1>
           <p class="lead">
-            Cafes, bakeries, barbers, salons, pet groomers, and every repeat-visit counter.
-            Customers scan once, add your branded card in 3 seconds with zero app download, and earn stamps at the counter.
+            Customers scan your counter QR once and save your card to Apple Wallet, Google Wallet, or Safari in three seconds. No app download, no plastic cards, built for Australian cafes, bakeries, barbers, and salons.
           </p>
           <div class="row">
-            <a class="btn btn-primary" href="/app?mode=signup">Start Free Trial</a>
-            <a class="btn btn-secondary" href="/app">Sign In</a>
+            <a class="btn btn-primary" href="/app?mode=signup">Start 1-month free trial</a>
+            <a class="btn btn-secondary" href="/app">Sign in</a>
           </div>
-          <p class="caption mt-2">1-month free trial. No credit card required to start. Cancel anytime.</p>
+          <p class="hero-note">No card required to start. A$39 ex GST per location after trial. Cancel anytime.</p>
         </div>
 
-        <div class="card">
-          <div class="row-between">
-            <span class="badge badge-accent">Interactive Sample Pass</span>
-            <span class="caption tabular" id="demo-status">5 / 8 stamps</span>
-          </div>
-          <div class="pass-card mt-2" id="demo-pass-card" style="--brand-color: #C9B8FF; --brand-ink: #17171E;">
+        <div class="pass-stage">
+          <div class="pass-card" id="demo-pass-card" style="--brand-color: #154734; --brand-ink: #FFFFFF;">
             <div class="pass-card-header">
               <div>
-                <div class="caption" style="color: inherit; opacity: 0.78;">BYRON ROASTERS</div>
-                <strong style="font-size: 1.15rem;">Free Regular Coffee</strong>
+                <div class="pass-merchant-name">Byron Roasters</div>
+                <span class="pass-field-label">Specialty Coffee</span>
               </div>
-              <span class="badge" id="demo-badge" style="background: rgba(23,23,30,0.14); color: inherit; border: none;">Active</span>
+              <div class="pass-header-metric">
+                <span class="pass-field-label">Stamps</span>
+                <span class="pass-field-value tabular" id="demo-status">5 / 8</span>
+              </div>
             </div>
-            <div class="pass-stamp-grid" id="demo-stamp-grid" aria-label="Sample stamp card progress"></div>
+
+            <div class="pass-stamp-strip">
+              <div class="pass-stamp-grid" id="demo-stamp-grid" aria-label="Sample stamp card progress"></div>
+            </div>
+
+            <div class="pass-fields-row">
+              <div>
+                <span class="pass-field-label">Reward</span>
+                <span class="pass-field-value">Free Regular Coffee</span>
+              </div>
+              <div style="text-align: right;">
+                <span class="pass-field-label">Status</span>
+                <span class="pass-field-value" id="demo-badge">3 to go</span>
+              </div>
+            </div>
+
+            <div class="pass-barcode-foot">
+              <div class="qr-frame">
+                <div class="pass-qr-box" id="demo-qr"></div>
+                <span class="pass-serial">STMP-BYR-0482</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pass-controls">
+            <div class="row" style="gap: 6px;">
+              <button type="button" class="btn btn-secondary btn-sm" id="demo-add-stamp">+1 Stamp</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="demo-reset">Reset</button>
+            </div>
+            <div class="swatch-row" role="group" aria-label="Pass card colour">
+              <button type="button" class="swatch-btn is-active" data-demo-color="#154734" aria-label="Forest green" title="Forest"><span class="swatch-dot" style="background: #154734;"></span></button>
+              <button type="button" class="swatch-btn" data-demo-color="#2B1D14" aria-label="Espresso brown" title="Espresso"><span class="swatch-dot" style="background: #2B1D14;"></span></button>
+              <button type="button" class="swatch-btn" data-demo-color="#9E3A24" aria-label="Terracotta red" title="Terracotta"><span class="swatch-dot" style="background: #9E3A24;"></span></button>
+              <button type="button" class="swatch-btn" data-demo-color="#1C2E4A" aria-label="Ink navy" title="Navy"><span class="swatch-dot" style="background: #1C2E4A;"></span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="container editorial-band">
+      <div class="editorial-split">
+        <div>
+          <h2 class="band-title">Built for the 8am rush, not for spreadsheets.</h2>
+          <p class="muted" style="max-width: 40ch;">
+            Every part of Stampies is designed around a busy local counter: fast scanning, real Wallet lock-screen updates, and clean Australian privacy defaults.
+          </p>
+        </div>
+
+        <div class="ledger-list">
+          <article class="ledger-row">
+            <h3>Zero app download for customers</h3>
+            <p>
+              Print an A4 poster, A5 counter stand, or table-tent QR kit directly from your dashboard. Guests point their phone camera and save your card to Apple Wallet, Google Wallet, or a live web pass in seconds.
+            </p>
+          </article>
+          <article class="ledger-row">
+            <h3>Two-second counter stamping</h3>
+            <p>
+              Scan from the native Stampies iOS app or any browser counter screen. Built-in offline queueing and idempotency keys mean double taps during rush hour never double-stamp a card.
+            </p>
+          </article>
+          <article class="ledger-row">
+            <h3>Australian privacy &amp; Spam Act native</h3>
+            <p>
+              Anonymous enrollment works out of the box. Marketing consent uses a separate unticked checkbox, Apple PassKit geofencing stays strictly on-device with zero GPS tracking, and every pass has 1-tap unsubscribe.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="pricing" class="container editorial-band">
+      <div class="pricing-split">
+        <div>
+          <h2 class="band-title">Simple per-location pricing.</h2>
+          <p class="muted" style="max-width: 44ch;">
+            Every new business starts with a 1-month free trial. Unlimited customers, unlimited stamps, and automatic Apple Wallet pass updates included.
+          </p>
+
+          <div class="mt-3">
+            <div class="segmented" role="group" aria-label="Billing interval">
+              <button type="button" class="segmented-btn is-active" data-billing-cycle="month" aria-pressed="true">Monthly</button>
+              <button type="button" class="segmented-btn" data-billing-cycle="year" aria-pressed="false">Annual (-20%)</button>
+            </div>
+          </div>
+
+          <div class="field mt-3" style="max-width: 340px;">
+            <label for="calc-locations">Store locations: <strong class="tabular" id="calc-loc-label">1</strong></label>
+            <input id="calc-locations" class="input" type="range" min="1" max="15" value="1">
+          </div>
+
+          <p class="small muted mt-2">
+            Need counter iPhones or iPads set up? Read our <a href="/support#ios-app">iOS Merchant App &amp; TestFlight guide</a>.
+          </p>
+        </div>
+
+        <div class="invoice-card">
+          <div class="invoice-rates">
+            <div>
+              <span class="caption">First location</span>
+              <div class="metric-xl tabular mt-1" id="price-first">A$39</div>
+              <span class="caption">ex GST / month</span>
+            </div>
+            <div>
+              <span class="caption">Each extra location</span>
+              <div class="metric-xl tabular mt-1" id="price-extra">A$25</div>
+              <span class="caption">ex GST / month</span>
+            </div>
+          </div>
+
+          <div class="invoice-lines tabular">
             <div class="row-between">
-              <span class="small">Scan at counter to stamp</span>
-              <div class="qr-frame" style="padding: 8px;">
-                <div id="demo-qr" style="width: 72px; height: 72px;"></div>
-              </div>
+              <span class="muted">Subtotal (ex GST)</span>
+              <strong id="calc-subtotal">A$39.00</strong>
+            </div>
+            <div class="row-between">
+              <span class="muted">Australian GST (10%)</span>
+              <strong id="calc-gst">A$3.90</strong>
             </div>
           </div>
-          <div class="row mt-2">
-            <button type="button" class="btn btn-primary btn-sm" id="demo-add-stamp">+1 Stamp</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="demo-reset">Reset</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-demo-color="#C9B8FF">Lavender</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-demo-color="#1D3557">Espresso</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-demo-color="#2D6A4F">Matcha</button>
-          </div>
-        </div>
-      </div>
-    </section>
 
-    <section id="how-it-works" class="container mt-4">
-      <div class="grid grid-3">
-        <article class="card">
-          <p class="eyebrow">01 - Zero customer friction</p>
-          <h2 class="section-title">No customer app required</h2>
-          <p class="muted mb-0">
-            Print your counter QR kit from the dashboard. Guests scan with their phone camera and save directly to Apple Wallet, Google Wallet, or a live Web Pass.
-          </p>
-        </article>
-        <article class="card">
-          <p class="eyebrow">02 - Built for rush hour</p>
-          <h2 class="section-title">2-second counter stamping</h2>
-          <p class="muted mb-0">
-            Stamp from the Stampies iOS merchant app or any browser counter screen. Offline-resilient with automatic idempotency so double taps never double-stamp.
-          </p>
-        </article>
-        <article class="card">
-          <p class="eyebrow">03 - Australian privacy first</p>
-          <h2 class="section-title">APP &amp; Spam Act compliant</h2>
-          <p class="muted mb-0">
-            Optional customer details, separate unticked marketing consent, on-device Wallet lock-screen reminders, and 1-tap zero-login unsubscribe on every pass.
-          </p>
-        </article>
-      </div>
-    </section>
+          <div class="invoice-total tabular">
+            <span class="muted">Total inc GST / <span id="calc-period">month</span></span>
+            <strong class="metric-lg" id="calc-total">A$42.90</strong>
+          </div>
 
-    <section id="pricing" class="container mt-4">
-      <div class="card card-hero">
-        <div class="row-between">
-          <div>
-            <p class="eyebrow">Transparent Australian Pricing</p>
-            <h2 class="page-title mb-0">Simple per-location pricing. No per-stamp fees.</h2>
-          </div>
-          <div class="row">
-            <button type="button" class="btn btn-hero btn-sm" data-billing-cycle="month" aria-pressed="true">Monthly</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-billing-cycle="year" aria-pressed="false">Annual (-20%)</button>
-          </div>
-        </div>
-        <div class="grid grid-3 mt-3">
-          <div class="card" style="color: var(--text);">
-            <p class="eyebrow">First Location</p>
-            <div class="metric-xl tabular" id="price-first">A$39</div>
-            <p class="muted small">ex GST / month (1-month free trial)</p>
-            <ul class="small muted">
-              <li>Unlimited customers &amp; stamps</li>
-              <li>Apple Wallet, Google Wallet &amp; Web Pass</li>
-              <li>Printable A4, A5 &amp; Table-Tent counter kits</li>
-              <li>Live analytics &amp; CSV export</li>
-            </ul>
-          </div>
-          <div class="card" style="color: var(--text);">
-            <p class="eyebrow">Extra Locations</p>
-            <div class="metric-xl tabular" id="price-extra">A$25</div>
-            <p class="muted small">ex GST / additional location / month</p>
-            <div class="field mt-2">
-              <label for="calc-locations">Estimate locations: <strong class="tabular" id="calc-loc-label">1</strong></label>
-              <input id="calc-locations" class="input" type="range" min="1" max="15" value="1">
-            </div>
-            <p class="small mb-0">
-              Subtotal: <strong class="tabular" id="calc-subtotal">A$39.00</strong> ex GST<br>
-              10% AU GST: <strong class="tabular" id="calc-gst">A$3.90</strong><br>
-              Total: <strong class="tabular" id="calc-total">A$42.90</strong> / <span id="calc-period">month</span>
-            </p>
-          </div>
-          <div class="card" style="color: var(--text);">
-            <p class="eyebrow">iOS Counter App</p>
-            <h3 class="section-title">App Store &amp; TestFlight</h3>
-            <p class="muted small">
-              Install the native Stampies Merchant app on counter iPhones and iPads for instant QR scanning, staff PIN switch, and live Pass Studio.
-            </p>
-            <div class="stack mt-2">
-              <a class="btn btn-primary btn-block" href="/app?mode=signup">Start 1-Month Free Trial</a>
-              <a class="btn btn-secondary btn-block" href="/support#ios-app">TestFlight &amp; App Store Guide</a>
-            </div>
-          </div>
+          <a class="btn btn-primary btn-block" href="/app?mode=signup">Start 1-month free trial</a>
         </div>
       </div>
     </section>
@@ -153,7 +184,6 @@ export function renderPrivacyPage({ apiBase = "" } = {}) {
   const bodyHtml = `
     <article class="container container-narrow">
       <div class="card prose">
-        <p class="eyebrow">Legal - Australia</p>
         <h1 class="page-title">Privacy Policy</h1>
         <p class="small">
           Operated by <strong>Fintex Australia Pty Ltd</strong> (ABN 60 688 406 108), New South Wales, Australia.
@@ -206,7 +236,6 @@ export function renderTermsPage({ apiBase = "" } = {}) {
   const bodyHtml = `
     <article class="container container-narrow">
       <div class="card prose">
-        <p class="eyebrow">Legal - Australia</p>
         <h1 class="page-title">Terms of Service</h1>
         <p class="small">
           These Terms govern your use of Stampies, provided by <strong>Fintex Australia Pty Ltd</strong> (ABN 60 688 406 108), NSW, Australia.
@@ -253,7 +282,6 @@ export function renderSupportPage({ apiBase = "" } = {}) {
   const bodyHtml = `
     <section class="container container-narrow">
       <div class="card prose">
-        <p class="eyebrow">Support &amp; Help</p>
         <h1 class="page-title">Stampies Support</h1>
         <p class="small">
           Operated by <strong>Fintex Australia Pty Ltd</strong> (ABN 60 688 406 108), NSW, Australia.

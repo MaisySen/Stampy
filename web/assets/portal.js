@@ -81,18 +81,19 @@
     if (!container) return;
     const total = Math.max(1, Math.min(20, Number(target) || 8));
     const filled = Math.max(0, Math.min(total, Number(balance) || 0));
+    const iconHtml = UI && UI.stampIconSvg ? UI.stampIconSvg() : "&#10003;";
     container.innerHTML = "";
     for (let i = 1; i <= total; i++) {
       const dot = document.createElement("div");
       dot.className = "pass-stamp-dot" + (i <= filled ? " is-filled" : "");
-      dot.innerHTML = i <= filled ? "<span>&#10003;</span>" : `<span>${i}</span>`;
+      dot.innerHTML = i <= filled ? `<span>${iconHtml}</span>` : `<span>${i}</span>`;
       container.appendChild(dot);
     }
   }
 
   function applyCardTheme(cardEl, hexColor) {
     if (!cardEl) return;
-    const bg = /^#[0-9a-fA-F]{6}$/.test(String(hexColor || "")) ? hexColor : "#C9B8FF";
+    const bg = /^#[0-9a-fA-F]{6}$/.test(String(hexColor || "")) ? hexColor : "#154734";
     const { ink } = UI.pickInkForHex(bg);
     cardEl.style.setProperty("--brand-color", bg);
     cardEl.style.setProperty("--brand-ink", ink);
@@ -118,7 +119,7 @@
       const program = data.program || {};
       const business = data.business || {};
       const target = Number(program.target) || 8;
-      if (businessEl) businessEl.textContent = (business.name || "Stampies Merchant").toUpperCase();
+      if (businessEl) businessEl.textContent = business.name || "Stampies Merchant";
       if (categoryEl) categoryEl.textContent = business.category || "Loyalty";
       if (rewardEl) rewardEl.textContent = program.rewardText || "Free Reward";
       if (targetBadge) targetBadge.textContent = `0 / ${target}`;
@@ -213,11 +214,11 @@
         const st = normalizeStateLabel(card.state, card.rewardAvailable || balance >= target);
 
         applyCardTheme(cardEl, card.brandColor);
-        if (businessEl) businessEl.textContent = (card.businessName || "Stampies").toUpperCase();
+        if (businessEl) businessEl.textContent = card.businessName || "Stampies";
         if (rewardEl) rewardEl.textContent = card.rewardText || "Loyalty Reward";
         if (stateBadge) stateBadge.textContent = st.label;
         if (balanceEl) balanceEl.textContent = `${balance} / ${target}`;
-        if (nameEl) nameEl.textContent = card.customerName || "";
+        if (nameEl) nameEl.textContent = card.customerName || "Member Pass";
         renderStampDots(stampGrid, balance, target);
 
         const qrPayload = card.passId || passToken;
