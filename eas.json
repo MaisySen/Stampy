@@ -13,6 +13,14 @@
         "image": "macos-sequoia-15.6-xcode-26.0"
       }
     },
+    "testflight": {
+      "channel": "testflight",
+      "distribution": "store",
+      "environment": "production",
+      "ios": {
+        "image": "macos-sequoia-15.6-xcode-26.0"
+      }
+    },
     "production": {
       "channel": "production",
       "environment": "production",

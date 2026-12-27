@@ -8,6 +8,7 @@
     "expo-linear-gradient": "~14.1.0",
     "expo-status-bar": "~2.2.3",
     "expo-updates": "0.28.18",
+    "pg": "8.23.1",
     "react": "19.0.0",
     "react-native": "0.79.6"
   },
