@@ -1,387 +1,348 @@
-import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
-import { colors, gradientHero, shared, spacing, type } from "../theme";
-import { QrCode } from "../components/QrCode";
+import { useState } from "react";
 import {
-  canRetry,
-  initialInstallStatus,
-  installErrorMessage,
-  installFailed,
-  installStateLabel,
-  installSucceeded,
-  retryInstall,
-  startInstall,
-} from "../lib/passInstall";
-import type { InstallPlatform, PassInstallStatus } from "../lib/passInstall";
-import { passRewardState, passStateLabel } from "../lib/pass";
+  ActivityIndicator,
+  Linking,
+  Platform,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import * as WebBrowser from "expo-web-browser";
+import { ApiError, apiClient } from "../lib/api";
+import type { ProgramRecord } from "../lib/contracts";
+import { QrCode } from "../components/QrCode";
+import { spacing, type, useTheme } from "../theme";
 
 interface PassInstallScreenProps {
-  businessName: string;
-  reward: string;
-  stamps: number;
-  target: number;
-  platform: InstallPlatform;
-  shareLink: string;
+  program: ProgramRecord;
   onClose: () => void;
-  onInstalled?: () => void;
 }
 
-export function PassInstallScreen({
-  businessName,
-  reward,
-  stamps,
-  target,
-  platform,
-  shareLink,
-  onClose,
-  onInstalled,
-}: PassInstallScreenProps) {
-  const [status, setStatus] = useState<PassInstallStatus>(() =>
-    initialInstallStatus(platform),
-  );
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) {
+  const { theme } = useTheme();
+  const [busy, setBusy] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (timer.current !== null) {
-        clearTimeout(timer.current);
+  async function openExternalUrl(url: string) {
+    if (Platform.OS === "web") {
+      await Linking.openURL(url);
+      return;
+    }
+    await WebBrowser.openBrowserAsync(url);
+  }
+
+  async function handleInstall(target: "apple" | "google" | "web") {
+    setError(null);
+    setStatusMessage(null);
+    setBusy(true);
+    try {
+      const enrolled = await apiClient.enrollPublicProgram(program.publicCode, {
+        customerName: "Test Pass",
+        marketingOptIn: false,
+      });
+
+      if (target === "apple") {
+        if (enrolled.appleGrant?.token) {
+          const pkpassUrl = `${apiClient.getBaseUrl()}/wallet/apple?grant=${encodeURIComponent(enrolled.appleGrant.token)}`;
+          await openExternalUrl(pkpassUrl);
+          setStatusMessage(
+            "Opened Apple Wallet pass handoff in Safari. Tap Add in the sheet to save.",
+          );
+        } else {
+          await openExternalUrl(enrolled.cardUrl);
+          setStatusMessage("Opened your live web pass card.");
+        }
+        return;
       }
-    };
-  }, []);
 
-  const hasPass = businessName.trim().length > 0;
-  const safeTarget = Math.max(1, Math.floor(target));
-  const safeStamps = Math.min(Math.max(0, Math.floor(stamps)), safeTarget);
-  const state = passRewardState(stamps, target);
-  const dots = Array.from({ length: safeTarget }, (_, i) => i < safeStamps);
-  const walletName = platform === "apple" ? "Apple Wallet" : "Google Wallet";
+      if (target === "google") {
+        if (enrolled.googleGrant?.token) {
+          const { saveUrl } = await apiClient.requestGoogleWalletSaveUrl(
+            enrolled.googleGrant.token,
+          );
+          await openExternalUrl(saveUrl);
+          setStatusMessage("Opened Google Wallet Save URL.");
+        } else {
+          await openExternalUrl(enrolled.cardUrl);
+          setStatusMessage("Opened your live web pass card.");
+        }
+        return;
+      }
 
-  function finishInstall(started: PassInstallStatus) {
-    timer.current = setTimeout(() => {
-      setStatus(installSucceeded(started));
-      onInstalled?.();
-    }, 1200);
+      await openExternalUrl(enrolled.cardUrl);
+      setStatusMessage("Opened live Web Pass in browser.");
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not issue test pass. Verify the program is published and server is reachable.",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function handleInstall() {
-    const started = startInstall(status);
-    if (started === status) {
-      return;
+  async function handleShare() {
+    try {
+      await Share.share({
+        message: `Join ${program.businessName} on Stampies: ${program.shareUrl}`,
+        url: program.shareUrl,
+      });
+    } catch {
+      // Dismissed
     }
-    setStatus(started);
-    if (shareLink.trim().length === 0) {
-      setStatus(installFailed(started, installErrorMessage("missing")));
-      return;
-    }
-    finishInstall(started);
-  }
-
-  function handleRetry() {
-    if (!canRetry(status)) {
-      return;
-    }
-    const retried = retryInstall(status);
-    setStatus(retried);
-    if (shareLink.trim().length === 0) {
-      setStatus(installFailed(retried, installErrorMessage("missing")));
-      return;
-    }
-    finishInstall(retried);
-  }
-
-  if (!hasPass) {
-    return (
-      <View>
-        <View style={[shared.card, styles.emptyCard]}>
-          <Text style={shared.cardTitle}>No pass to install</Text>
-          <Text style={[shared.cardMuted, styles.emptySub]}>
-            There is no business pass on this screen yet. Build a pass first,
-            then come back here to add it.
-          </Text>
-          <TouchableOpacity
-            accessibilityRole="button"
-            activeOpacity={0.85}
-            onPress={onClose}
-            style={styles.secondaryButton}
-          >
-            <Text style={styles.secondaryButtonText}>Go back</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
   }
 
   return (
-    <View>
-      <LinearGradient
-        colors={gradientHero}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.hero}
-      >
-        <View style={styles.heroIcon}>
-          <Ionicons name="wallet-outline" size={24} color={colors.darkText} />
-        </View>
-        <Text style={styles.heroBusiness}>{businessName.trim()}</Text>
-        <Text style={styles.heroCount}>
-          {safeStamps}
-          <Text style={styles.heroCountTotal}>/{safeTarget}</Text>
+    <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
+      <View style={styles.header}>
+        <TouchableOpacity
+          accessibilityLabel="Close test pass install"
+          accessibilityRole="button"
+          onPress={onClose}
+          style={[
+            styles.iconBtn,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+            },
+          ]}
+        >
+          <Ionicons name="chevron-back" size={22} color={theme.colors.text} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
+          Test Wallet Pass
         </Text>
-        <Text style={styles.heroLabel}>stamps</Text>
-        <View style={styles.dots}>
-          {dots.map((on, i) => (
-            <View
-              key={`install-dot-${i}`}
-              style={[styles.dot, on && styles.dotOn]}
-            />
-          ))}
-        </View>
-        <Text style={styles.heroReward}>{reward.trim()}</Text>
-        <Text style={styles.heroState}>{passStateLabel(state)}</Text>
-      </LinearGradient>
-
-      {status.state === "installed" ? (
-        <View style={[shared.card, styles.statusCard]}>
-          <View style={styles.statusIcon}>
-            <Ionicons name="checkmark" size={22} color={colors.darkText} />
-          </View>
-          <Text style={shared.cardTitle}>Pass added to {walletName}</Text>
-          <Text style={[shared.cardMuted, styles.statusSub]}>
-            Your stamps will update on the pass each time you visit. Show the
-            pass at the counter to claim your reward.
-          </Text>
-          <TouchableOpacity
-            accessibilityRole="button"
-            activeOpacity={0.85}
-            onPress={onClose}
-            style={styles.primaryButton}
-          >
-            <Text style={styles.primaryButtonText}>Done</Text>
-          </TouchableOpacity>
-        </View>
-      ) : status.state === "failed" ? (
-        <View style={[shared.card, styles.statusCard]}>
-          <View style={[styles.statusIcon, styles.statusIconError]}>
-            <Ionicons name="alert-outline" size={22} color={colors.darkText} />
-          </View>
-          <Text style={shared.cardTitle}>Pass not added</Text>
-          <Text style={[shared.cardMuted, styles.statusSub]}>
-            {status.error ?? installErrorMessage("unknown")}
-          </Text>
-          <TouchableOpacity
-            accessibilityRole="button"
-            activeOpacity={0.85}
-            onPress={handleRetry}
-            style={styles.primaryButton}
-          >
-            <Text style={styles.primaryButtonText}>Try again</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            accessibilityRole="button"
-            activeOpacity={0.85}
-            onPress={onClose}
-            style={styles.secondaryButton}
-          >
-            <Text style={styles.secondaryButtonText}>Not now</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <View style={[shared.card, styles.statusCard]}>
-          <Text style={shared.cardTitle}>Add to {walletName}</Text>
-          <Text style={[shared.cardMuted, styles.statusSub]}>
-            One tap adds the pass. No app to download, no login, no account.
-            Your phone works out when you are near the business, on the
-            device.
-          </Text>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityState={{ disabled: status.state === "installing" }}
-            activeOpacity={0.85}
-            disabled={status.state === "installing"}
-            onPress={handleInstall}
-            style={[
-              styles.primaryButton,
-              status.state === "installing" && styles.primaryButtonBusy,
-            ]}
-          >
-            <Text style={styles.primaryButtonText}>
-              {status.state === "installing"
-                ? installStateLabel("installing")
-                : `Add to ${walletName}`}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            accessibilityRole="button"
-            activeOpacity={0.85}
-            onPress={onClose}
-            style={styles.secondaryButton}
-          >
-            <Text style={styles.secondaryButtonText}>Not now</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      <View style={[shared.card, styles.qrCard]}>
-        <QrCode size={126} />
-        <Text style={[shared.cardMuted, styles.qrHint]}>
-          Or scan this code at the counter to add the pass instead.
-        </Text>
-        <Text style={styles.qrLink}>{shareLink.trim() || "No pass link yet"}</Text>
+        <View style={{ width: spacing.touchMin }} />
       </View>
 
-      <Text style={styles.privacy}>
-        The pass only knows where the business is. Stampies does not track you
-        live.
-      </Text>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.kicker, { color: theme.colors.muted }]}>
+            LIVE SERVER HANDOFF
+          </Text>
+          <Text style={[styles.title, { color: theme.colors.text }]}>
+            {program.businessName}
+          </Text>
+          <Text style={[styles.body, { color: theme.colors.muted }]}>
+            {program.target} stamps for {program.rewardText}. Enrolls a real test
+            pass on the server and launches your device's native Wallet handoff.
+          </Text>
+
+          <View style={styles.qrCenter}>
+            <QrCode value={program.shareUrl} size={172} />
+            <Text style={[styles.caption, { color: theme.colors.muted }]}>
+              Scan from another phone to test customer enrollment
+            </Text>
+          </View>
+
+          {Platform.OS === "ios" || Platform.OS === "web" ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleInstall("apple")}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: theme.colors.lavender },
+              ]}
+            >
+              {busy ? (
+                <ActivityIndicator color={theme.colors.darkText} />
+              ) : (
+                <>
+                  <Ionicons
+                    name="wallet-outline"
+                    size={20}
+                    color={theme.colors.darkText}
+                  />
+                  <Text
+                    style={[
+                      styles.primaryBtnText,
+                      { color: theme.colors.darkText },
+                    ]}
+                  >
+                    Add to Apple Wallet
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          ) : null}
+
+          {Platform.OS === "android" || Platform.OS === "web" ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleInstall("google")}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: theme.colors.green },
+              ]}
+            >
+              {busy ? (
+                <ActivityIndicator color={theme.colors.darkText} />
+              ) : (
+                <>
+                  <Ionicons
+                    name="card-outline"
+                    size={20}
+                    color={theme.colors.darkText}
+                  />
+                  <Text
+                    style={[
+                      styles.primaryBtnText,
+                      { color: theme.colors.darkText },
+                    ]}
+                  >
+                    Save to Google Wallet
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+          ) : null}
+
+          <TouchableOpacity
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void handleInstall("web")}
+            style={[
+              styles.secondaryBtn,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Ionicons name="globe-outline" size={18} color={theme.colors.text} />
+            <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
+              Open Web Pass Card
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => void handleShare()}
+            style={[
+              styles.secondaryBtn,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Ionicons name="share-outline" size={18} color={theme.colors.text} />
+            <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
+              Share Enrollment Link
+            </Text>
+          </TouchableOpacity>
+
+          {statusMessage ? (
+            <Text style={[styles.statusText, { color: theme.colors.green }]}>
+              {statusMessage}
+            </Text>
+          ) : null}
+
+          {error ? (
+            <Text style={[styles.statusText, { color: theme.colors.red }]}>
+              {error}
+            </Text>
+          ) : null}
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  dot: {
-    borderColor: colors.darkText,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    height: 12,
-    width: 12,
+  body: {
+    ...type.body,
   },
-  dotOn: {
-    backgroundColor: colors.darkText,
-  },
-  dots: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    justifyContent: "center",
-    marginTop: 12,
-    maxWidth: 220,
-  },
-  emptyCard: {
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 24,
-  },
-  emptySub: {
+  caption: {
+    ...type.caption,
     textAlign: "center",
   },
-  hero: {
-    alignItems: "center",
+  card: {
     borderRadius: spacing.radiusCard,
-    paddingHorizontal: 20,
-    paddingVertical: 24,
+    borderWidth: 1,
+    gap: 12,
+    padding: spacing.card,
   },
-  heroBusiness: {
-    color: colors.darkText,
-    marginTop: 12,
-    textAlign: "center",
+  header: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: spacing.screen,
+    paddingVertical: 10,
+  },
+  headerTitle: {
     ...type.section,
   },
-  heroCount: {
-    color: colors.darkText,
-    marginTop: 8,
-    ...type.hero,
-  },
-  heroCountTotal: {
-    fontSize: 28,
-    fontWeight: "600",
-    letterSpacing: -0.5,
-  },
-  heroIcon: {
+  iconBtn: {
     alignItems: "center",
-    backgroundColor: colors.white,
     borderRadius: 999,
-    height: 48,
+    borderWidth: 1,
+    height: spacing.touchMin,
     justifyContent: "center",
-    width: 48,
+    width: spacing.touchMin,
   },
-  heroLabel: {
-    color: colors.darkText,
+  kicker: {
     ...type.label,
   },
-  heroReward: {
-    color: colors.darkText,
-    marginTop: 10,
-    textAlign: "center",
-    ...type.bodyStrong,
+  primaryBtn: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "center",
+    minHeight: 52,
+    paddingHorizontal: 18,
   },
-  heroState: {
-    color: colors.darkText,
-    marginTop: 6,
-    opacity: 0.75,
+  primaryBtnText: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  qrCenter: {
+    alignItems: "center",
+    gap: 10,
+    marginVertical: 6,
+  },
+  root: {
+    flex: 1,
+  },
+  scroll: {
+    paddingBottom: 48,
+    paddingHorizontal: spacing.screen,
+  },
+  secondaryBtn: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: 16,
+  },
+  statusText: {
     ...type.caption,
+    fontWeight: "600",
   },
-  primaryButton: {
-    alignItems: "center",
-    backgroundColor: colors.lavender,
-    borderRadius: spacing.radiusPill,
-    justifyContent: "center",
-    minHeight: spacing.touchMin,
-    paddingHorizontal: 20,
-    width: "100%",
-  },
-  primaryButtonBusy: {
-    opacity: 0.6,
-  },
-  primaryButtonText: {
-    color: colors.darkText,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  privacy: {
-    color: colors.faint,
-    fontSize: 12,
-    fontWeight: "500",
-    lineHeight: 18,
-    marginTop: 16,
-    paddingHorizontal: 4,
-  },
-  qrCard: {
-    alignItems: "center",
-    gap: 10,
-    marginTop: spacing.gap,
-  },
-  qrHint: {
-    textAlign: "center",
-  },
-  qrLink: {
-    color: colors.faint,
-    fontSize: 12,
-    fontWeight: "500",
-    textAlign: "center",
-  },
-  secondaryButton: {
-    alignItems: "center",
-    backgroundColor: colors.surface2,
-    borderRadius: spacing.radiusPill,
-    justifyContent: "center",
-    minHeight: spacing.touchMin,
-    paddingHorizontal: 20,
-    width: "100%",
-  },
-  secondaryButtonText: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  statusCard: {
-    alignItems: "center",
-    gap: 10,
-    marginTop: spacing.gap,
-  },
-  statusIcon: {
-    alignItems: "center",
-    backgroundColor: colors.green,
-    borderRadius: 999,
-    height: 48,
-    justifyContent: "center",
-    width: 48,
-  },
-  statusIconError: {
-    backgroundColor: colors.pink,
-  },
-  statusSub: {
-    textAlign: "center",
+  title: {
+    ...type.title,
   },
 });

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ActivityIndicator,
   ScrollView,
   Share,
   StyleSheet,
@@ -9,675 +10,1041 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { colors, shared, spacing, type } from "../theme";
-import { suggestedReward } from "../lib/stamps";
-import { BRAND_COLORS, COVERS, PassPreview, passSlug } from "../components/PassPreview";
-import type { PassDraft } from "../components/PassPreview";
-
-const STEPS = ["Details", "Design", "Links", "Preview"];
-const MIN_TARGET = 4;
-const MAX_TARGET = 12;
-
-const DIFFERENTIATORS = [
-  "Wallet pass",
-  "NFC tap",
-  "QR code",
-  "Staff stamp",
-  "Nearby nudge",
-  "Birthday reward",
-  "Analytics",
-];
+import * as ImagePicker from "expo-image-picker";
+import { ApiError, apiClient } from "../lib/api";
+import {
+  accessiblePassInkColor,
+  contrastRatio,
+  type MerchantSummary,
+  type ProgramRecord,
+} from "../lib/contracts";
+import {
+  BRAND_COLORS,
+  COVERS,
+  PassPreview,
+  type PreviewPlatform,
+} from "../components/PassPreview";
+import { spacing, type, useTheme } from "../theme";
 
 interface PassBuilderScreenProps {
-  initialName: string;
-  initialReward: string;
+  merchant: MerchantSummary;
+  program: ProgramRecord;
+  onSaved: (program: ProgramRecord) => void;
+  onInstallTestPass: () => void;
   onClose: () => void;
 }
 
 export function PassBuilderScreen({
-  initialName,
-  initialReward,
+  merchant,
+  program,
+  onSaved,
+  onInstallTestPass,
   onClose,
 }: PassBuilderScreenProps) {
-  const [step, setStep] = useState(0);
-  const [published, setPublished] = useState(false);
-  const [draft, setDraft] = useState<PassDraft>({
-    businessName: initialName,
-    reward: initialReward,
-    target: 9,
-    brandColor: BRAND_COLORS[0].value,
-    cover: COVERS[0].name,
-    photoUrl: "",
-  });
-  const [menuUrl, setMenuUrl] = useState("");
-  const [wifiName, setWifiName] = useState("");
-  const [wifiPassword, setWifiPassword] = useState("");
-  const [feedbackUrl, setFeedbackUrl] = useState("");
-  const [externalLabel, setExternalLabel] = useState("");
-  const [externalUrl, setExternalUrl] = useState("");
+  const { theme } = useTheme();
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
-  const slug = passSlug(draft.businessName);
-  const shareLink = `https://stampies.app/p/${slug}`;
+  // M14 Details
+  const [businessName, setBusinessName] = useState(program.businessName);
+  const [rewardText, setRewardText] = useState(program.rewardText);
+  const [target, setTarget] = useState(program.target);
+  const [expiryPolicy, setExpiryPolicy] = useState<
+    "none" | "rolling_days" | "fixed_date"
+  >(program.expiryPolicy ?? "none");
+  const [expiryDays, setExpiryDays] = useState(
+    program.expiryDays ? String(program.expiryDays) : "90",
+  );
+  const [expiryDate, setExpiryDate] = useState(program.expiryDate ?? "");
 
-  function set<K extends keyof PassDraft>(key: K, value: PassDraft[K]) {
-    setDraft((prev) => ({ ...prev, [key]: value }));
+  // M15 Design
+  const [brandColor, setBrandColor] = useState(program.brandColor || "#C9B8FF");
+  const [coverStyle, setCoverStyle] = useState(
+    program.coverStyle || COVERS[0].name,
+  );
+  const [photoUrl, setPhotoUrl] = useState(program.photoUrl ?? "");
+
+  // M16 Links & Geofence
+  const [menuUrl, setMenuUrl] = useState(program.menuUrl ?? "");
+  const [wifiSsid, setWifiSsid] = useState(program.wifiSsid ?? "");
+  const [wifiPassword, setWifiPassword] = useState(program.wifiPassword ?? "");
+  const [feedbackUrl, setFeedbackUrl] = useState(program.feedbackUrl ?? "");
+  const [externalLabel, setExternalLabel] = useState(
+    program.externalLabel ?? "",
+  );
+  const [externalUrl, setExternalUrl] = useState(program.externalUrl ?? "");
+  const [nearbyText, setNearbyText] = useState(program.nearbyText ?? "");
+
+  // M17 Live Preview
+  const [previewPlatform, setPreviewPlatform] =
+    useState<PreviewPlatform>("apple");
+  const [showBack, setShowBack] = useState(false);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [publishedUrl, setPublishedUrl] = useState(program.shareUrl);
+
+  const cleanHex = /^#[0-9a-fA-F]{6}$/.test(brandColor.trim())
+    ? brandColor.trim()
+    : "#C9B8FF";
+  const ink = accessiblePassInkColor(cleanHex);
+  const ratio = contrastRatio(cleanHex, ink);
+  const wcagPass = ratio >= 4.5;
+
+  async function handlePickImage() {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setError("Photo library permission is needed to pick a cover image.");
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [16, 9],
+        quality: 0.7,
+      });
+      if (!res.canceled && res.assets[0]?.uri) {
+        setPhotoUrl(res.assets[0].uri);
+        setError(null);
+      }
+    } catch {
+      setError("Could not open image picker on this device.");
+    }
   }
 
-  // Changing the target follows the reward along only while the reward
-  // is still empty or still the suggestion for the old target. A reward
-  // the business typed stays exactly as typed.
-  function changeTarget(next: number) {
-    setDraft((prev) => ({
-      ...prev,
-      target: next,
-      reward:
-        prev.reward.trim().length === 0 ||
-        prev.reward === suggestedReward(prev.target)
-          ? suggestedReward(next)
-          : prev.reward,
-    }));
+  async function handleSaveAndPublish() {
+    setError(null);
+    if (businessName.trim().length < 2 || rewardText.trim().length < 2) {
+      setError("Business name and reward text are required.");
+      return;
+    }
+    if (target < 2 || target > 20) {
+      setError("Stamp target must be between 2 and 20.");
+      return;
+    }
+    if (!/^#[0-9a-fA-F]{6}$/.test(brandColor.trim())) {
+      setError("Brand color must be a valid 6-digit hex code.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await apiClient.updateProgram(merchant.businessId, program.id, {
+        businessName: businessName.trim(),
+        rewardText: rewardText.trim(),
+        target,
+        expiryPolicy,
+        expiryDays:
+          expiryPolicy === "rolling_days"
+            ? Math.max(1, Number(expiryDays) || 90)
+            : null,
+        expiryDate:
+          expiryPolicy === "fixed_date" && expiryDate.trim() !== ""
+            ? expiryDate.trim()
+            : null,
+        brandColor: cleanHex,
+        foregroundColor: ink,
+        coverStyle,
+        photoUrl: photoUrl.trim() || null,
+        menuUrl: menuUrl.trim() || null,
+        wifiSsid: wifiSsid.trim() || null,
+        wifiPassword: wifiPassword.trim() || null,
+        feedbackUrl: feedbackUrl.trim() || null,
+        externalLabel: externalLabel.trim() || null,
+        externalUrl: externalUrl.trim() || null,
+        nearbyText: nearbyText.trim() || null,
+      });
+      const published = await apiClient.publishProgram(
+        merchant.businessId,
+        program.id,
+      );
+      setPublishedUrl(published.shareUrl || published.program.shareUrl);
+      onSaved(published.program);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not save and publish pass.",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function clearAll() {
-    setDraft({
-      businessName: "",
-      reward: "",
-      target: 9,
-      brandColor: BRAND_COLORS[0].value,
-      cover: COVERS[0].name,
-      photoUrl: "",
-    });
-    setMenuUrl("");
-    setWifiName("");
-    setWifiPassword("");
-    setFeedbackUrl("");
-    setExternalLabel("");
-    setExternalUrl("");
-    setStep(0);
-    setPublished(false);
+  async function handleShare() {
+    try {
+      await Share.share({
+        message: `Add ${businessName.trim()} to your Wallet: ${publishedUrl}`,
+        url: publishedUrl,
+      });
+    } catch {
+      // Dismissed
+    }
   }
 
-  async function sharePass() {
-    await Share.share({
-      message: `Add my Stampies pass: ${shareLink}`,
-    });
-  }
+  const expirySummary =
+    expiryPolicy === "rolling_days"
+      ? `Expires ${expiryDays || "90"} days after enrollment`
+      : expiryPolicy === "fixed_date" && expiryDate
+        ? `Expires on ${expiryDate}`
+        : "No expiry";
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
       <View style={styles.header}>
         <TouchableOpacity
-          accessibilityLabel="Back"
+          accessibilityLabel="Close pass builder"
           accessibilityRole="button"
-          activeOpacity={0.85}
           onPress={onClose}
-          style={styles.backButton}
+          style={[
+            styles.iconBtn,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+            },
+          ]}
         >
-          <Ionicons name="chevron-back" size={22} color={colors.text} />
+          <Ionicons name="chevron-back" size={22} color={theme.colors.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Building your pass</Text>
-        <TouchableOpacity
-          accessibilityRole="button"
-          activeOpacity={0.85}
-          onPress={clearAll}
-          style={styles.clearButton}
-        >
-          <Text style={styles.clearButtonText}>Clear</Text>
-        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
+          Pass Builder
+        </Text>
+        <View style={{ width: spacing.touchMin }} />
       </View>
 
-      <View style={styles.steps}>
-        {STEPS.map((label, i) => (
-          <TouchableOpacity
-            key={label}
-            accessibilityRole="button"
-            accessibilityState={{ selected: step === i }}
-            activeOpacity={0.85}
-            onPress={() => setStep(i)}
-            style={styles.step}
-          >
-            <View
+      {/* Step selector */}
+      <View style={styles.stepBar}>
+        {(
+          [
+            { id: 1, label: "1. Details" },
+            { id: 2, label: "2. Design" },
+            { id: 3, label: "3. Links" },
+            { id: 4, label: "4. Preview" },
+          ] as const
+        ).map((s) => {
+          const active = step === s.id;
+          return (
+            <TouchableOpacity
+              key={s.id}
+              onPress={() => setStep(s.id)}
               style={[
-                styles.stepDot,
-                step === i && styles.stepDotActive,
-                i < step && styles.stepDotDone,
+                styles.stepPill,
+                {
+                  backgroundColor: active
+                    ? theme.colors.lavender
+                    : theme.colors.surface,
+                  borderColor: active
+                    ? theme.colors.lavenderDeep
+                    : theme.colors.border,
+                },
               ]}
             >
-              <Text style={[styles.stepDotText, step === i && styles.stepDotTextActive]}>
-                {i + 1}
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.stepPillText,
+                  {
+                    color: active ? theme.colors.darkText : theme.colors.muted,
+                  },
+                ]}
+              >
+                {s.label}
               </Text>
-            </View>
-            <Text style={[styles.stepLabel, step === i && styles.stepLabelActive]}>
-              {label}
-            </Text>
-          </TouchableOpacity>
-        ))}
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       <ScrollView
-        contentContainerStyle={shared.scroll}
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        style={shared.screen}
       >
-        {step === 0 && (
-          <View>
-            <Text style={styles.title}>Business details</Text>
-            <Text style={styles.sub}>
-              Everything here is made by the business, and it can all be
-              cleared or changed later.
+        {/* M14: Step 1 - Details */}
+        {step === 1 ? (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              PASS BUSINESS NAME
             </Text>
-            <Text style={styles.fieldLabel}>Business name</Text>
             <TextInput
-              accessibilityLabel="Business name"
-              onChangeText={(v) => set("businessName", v)}
-              placeholder="Corner Cafe"
-              placeholderTextColor={colors.faint}
-              style={styles.input}
-              value={draft.businessName}
+              value={businessName}
+              onChangeText={setBusinessName}
+              placeholder="Business name on pass"
+              placeholderTextColor={theme.colors.faint}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
             />
-            <Text style={styles.fieldLabel}>Reward text</Text>
-            <TextInput
-              accessibilityLabel="Reward text"
-              onChangeText={(v) => set("reward", v)}
-              placeholder={suggestedReward(draft.target)}
-              placeholderTextColor={colors.faint}
-              style={styles.input}
-              value={draft.reward}
-            />
-            <Text style={styles.fieldLabel}>Stamp target</Text>
-            <View style={styles.stepper}>
-              <TouchableOpacity
-                accessibilityLabel="Fewer stamps"
-                accessibilityRole="button"
-                activeOpacity={0.85}
-                disabled={draft.target <= MIN_TARGET}
-                onPress={() => changeTarget(draft.target - 1)}
-                style={[styles.stepperButton, draft.target <= MIN_TARGET && styles.stepperButtonDisabled]}
-              >
-                <Text style={styles.stepperButtonText}>-</Text>
-              </TouchableOpacity>
-              <Text style={styles.targetNumber}>{draft.target}</Text>
-              <TouchableOpacity
-                accessibilityLabel="More stamps"
-                accessibilityRole="button"
-                activeOpacity={0.85}
-                disabled={draft.target >= MAX_TARGET}
-                onPress={() => changeTarget(draft.target + 1)}
-                style={[styles.stepperButton, draft.target >= MAX_TARGET && styles.stepperButtonDisabled]}
-              >
-                <Text style={styles.stepperButtonText}>+</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.hint}>
-              Each business sets its own buy count and reward. 9 is the
-              usual default.
-            </Text>
-          </View>
-        )}
 
-        {step === 1 && (
-          <View>
-            <Text style={styles.title}>Design</Text>
-            <Text style={styles.sub}>
-              Pick a brand colour and a cover. The preview updates as you go.
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              REWARD TEXT
             </Text>
-            <Text style={styles.fieldLabel}>Brand colour</Text>
-            <View style={styles.swatches}>
-              {BRAND_COLORS.map((c) => (
+            <TextInput
+              value={rewardText}
+              onChangeText={setRewardText}
+              placeholder="e.g. Free regular coffee"
+              placeholderTextColor={theme.colors.faint}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+
+            <View style={styles.stepperRow}>
+              <View>
+                <Text style={[styles.label, { color: theme.colors.muted }]}>
+                  STAMP TARGET (2-20)
+                </Text>
+                <Text style={[styles.bigNum, { color: theme.colors.text }]}>
+                  {target} stamps
+                </Text>
+              </View>
+              <View style={styles.rowGap}>
                 <TouchableOpacity
-                  key={c.name}
-                  accessibilityLabel={c.name}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: draft.brandColor === c.value }}
-                  activeOpacity={0.85}
-                  onPress={() => set("brandColor", c.value)}
+                  onPress={() => setTarget((t) => Math.max(2, t - 1))}
+                  style={[
+                    styles.iconBtn,
+                    {
+                      backgroundColor: theme.colors.surface2,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Ionicons name="remove" size={20} color={theme.colors.text} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => setTarget((t) => Math.min(20, t + 1))}
+                  style={[
+                    styles.iconBtn,
+                    {
+                      backgroundColor: theme.colors.surface2,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Ionicons name="add" size={20} color={theme.colors.text} />
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              EXPIRY POLICY
+            </Text>
+            <View style={styles.chipWrap}>
+              {(
+                [
+                  { key: "none", label: "No Expiry" },
+                  { key: "rolling_days", label: "Rolling Days" },
+                  { key: "fixed_date", label: "Fixed Date" },
+                ] as const
+              ).map((opt) => {
+                const selected = expiryPolicy === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    onPress={() => setExpiryPolicy(opt.key)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: selected
+                          ? theme.colors.lavender
+                          : theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: selected
+                          ? theme.colors.darkText
+                          : theme.colors.text,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {expiryPolicy === "rolling_days" ? (
+              <TextInput
+                value={expiryDays}
+                onChangeText={(v) => setExpiryDays(v.replace(/[^0-9]/g, ""))}
+                placeholder="Days until expiry (e.g. 90)"
+                placeholderTextColor={theme.colors.faint}
+                keyboardType="number-pad"
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.text,
+                  },
+                ]}
+              />
+            ) : null}
+
+            {expiryPolicy === "fixed_date" ? (
+              <TextInput
+                value={expiryDate}
+                onChangeText={setExpiryDate}
+                placeholder="YYYY-MM-DD"
+                placeholderTextColor={theme.colors.faint}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.text,
+                  },
+                ]}
+              />
+            ) : null}
+          </View>
+        ) : null}
+
+        {/* M15: Step 2 - Design */}
+        {step === 2 ? (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              BRAND COLOR SWATCHES
+            </Text>
+            <View style={styles.swatchRow}>
+              {BRAND_COLORS.map((s) => (
+                <TouchableOpacity
+                  key={s.value}
+                  accessibilityLabel={s.name}
+                  onPress={() => setBrandColor(s.value)}
                   style={[
                     styles.swatch,
-                    { backgroundColor: c.value },
-                    draft.brandColor === c.value && styles.swatchActive,
+                    {
+                      backgroundColor: s.value,
+                      borderColor:
+                        cleanHex.toLowerCase() === s.value.toLowerCase()
+                          ? theme.colors.text
+                          : theme.colors.border,
+                      borderWidth:
+                        cleanHex.toLowerCase() === s.value.toLowerCase() ? 3 : 1,
+                    },
                   ]}
                 />
               ))}
             </View>
-            <Text style={styles.fieldLabel}>Cover style</Text>
-            {COVERS.map((c) => (
-              <TouchableOpacity
-                key={c.name}
-                accessibilityRole="button"
-                accessibilityState={{ selected: draft.cover === c.name }}
-                activeOpacity={0.85}
-                onPress={() => set("cover", c.name)}
-                style={[styles.coverRow, draft.cover === c.name && styles.coverRowActive]}
+
+            <TextInput
+              value={brandColor}
+              onChangeText={setBrandColor}
+              placeholder="#C9B8FF"
+              placeholderTextColor={theme.colors.faint}
+              autoCapitalize="characters"
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+
+            <View
+              style={[
+                styles.contrastBadge,
+                {
+                  backgroundColor: wcagPass
+                    ? "rgba(61,220,151,0.14)"
+                    : "rgba(255,122,122,0.14)",
+                  borderColor: wcagPass ? theme.colors.green : theme.colors.red,
+                },
+              ]}
+            >
+              <Ionicons
+                name={wcagPass ? "checkmark-circle" : "warning"}
+                size={18}
+                color={wcagPass ? theme.colors.green : theme.colors.red}
+              />
+              <Text
+                style={{
+                  color: wcagPass ? theme.colors.green : theme.colors.red,
+                  flex: 1,
+                  ...type.caption,
+                  fontWeight: "600",
+                }}
               >
-                <View style={styles.coverDots}>
-                  {c.colors.map((col) => (
-                    <View key={col} style={[styles.coverDot, { backgroundColor: col }]} />
-                  ))}
-                </View>
-                <Text style={styles.coverName}>{c.name}</Text>
-                {draft.cover === c.name && (
-                  <Ionicons name="checkmark-circle" size={20} color={colors.green} />
-                )}
-              </TouchableOpacity>
-            ))}
-            <Text style={styles.fieldLabel}>Business photo URL, optional</Text>
-            <TextInput
-              accessibilityLabel="Business photo URL"
-              autoCapitalize="none"
-              onChangeText={(v) => set("photoUrl", v)}
-              placeholder="https://example.com/photo.jpg"
-              placeholderTextColor={colors.faint}
-              style={styles.input}
-              value={draft.photoUrl}
-            />
-            <Text style={styles.hint}>
-              Leave it blank to use the cover style. The photo shows front
-              and centre on the pass.
-            </Text>
-          </View>
-        )}
-
-        {step === 2 && (
-          <View>
-            <Text style={styles.title}>Links</Text>
-            <Text style={styles.sub}>
-              All optional. Leave a field blank and it stays off the pass.
-            </Text>
-            <Text style={styles.fieldLabel}>Menu link</Text>
-            <TextInput
-              accessibilityLabel="Menu link"
-              autoCapitalize="none"
-              onChangeText={setMenuUrl}
-              placeholder="https://example.com/menu"
-              placeholderTextColor={colors.faint}
-              style={styles.input}
-              value={menuUrl}
-            />
-            <Text style={styles.fieldLabel}>Wi-Fi network name</Text>
-            <TextInput
-              accessibilityLabel="Wi-Fi network name"
-              autoCapitalize="none"
-              onChangeText={setWifiName}
-              placeholder="Corner Cafe Wi-Fi"
-              placeholderTextColor={colors.faint}
-              style={styles.input}
-              value={wifiName}
-            />
-            <Text style={styles.fieldLabel}>Wi-Fi password</Text>
-            <TextInput
-              accessibilityLabel="Wi-Fi password"
-              autoCapitalize="none"
-              onChangeText={setWifiPassword}
-              placeholder="Only if the network needs one"
-              placeholderTextColor={colors.faint}
-              secureTextEntry
-              style={styles.input}
-              value={wifiPassword}
-            />
-            <Text style={styles.fieldLabel}>Feedback link</Text>
-            <TextInput
-              accessibilityLabel="Feedback link"
-              autoCapitalize="none"
-              onChangeText={setFeedbackUrl}
-              placeholder="https://example.com/feedback"
-              placeholderTextColor={colors.faint}
-              style={styles.input}
-              value={feedbackUrl}
-            />
-            <Text style={styles.fieldLabel}>External link label</Text>
-            <TextInput
-              accessibilityLabel="External link label"
-              onChangeText={setExternalLabel}
-              placeholder="Book a table"
-              placeholderTextColor={colors.faint}
-              style={styles.input}
-              value={externalLabel}
-            />
-            <Text style={styles.fieldLabel}>External link URL</Text>
-            <TextInput
-              accessibilityLabel="External link URL"
-              autoCapitalize="none"
-              onChangeText={setExternalUrl}
-              placeholder="https://example.com/book"
-              placeholderTextColor={colors.faint}
-              style={styles.input}
-              value={externalUrl}
-            />
-          </View>
-        )}
-
-        {step === 3 && (
-          <View>
-            <Text style={styles.title}>Preview and publish</Text>
-            <Text style={styles.sub}>
-              This is what the customer sees. Check it, edit it, then publish.
-            </Text>
-            <PassPreview draft={draft} stamps={0} />
-            <View style={styles.chips}>
-              {DIFFERENTIATORS.map((d) => (
-                <View key={d} style={styles.chip}>
-                  <Text style={styles.chipText}>{d}</Text>
-                </View>
-              ))}
+                WCAG AA Contrast: {ratio}:1 (
+                {ink === "#FFFFFF" ? "White" : "Dark"} ink) -{" "}
+                {wcagPass ? "Pass" : "Needs higher contrast"}
+              </Text>
             </View>
-            <Text style={styles.hint}>
-              Every pass includes these. No app download is needed to add it
-              to Wallet.
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              COVER GRADIENT
             </Text>
-            {published ? (
-              <View style={[shared.card, styles.publishedCard]}>
-                <View style={styles.publishedRow}>
-                  <Ionicons name="checkmark-circle" size={28} color={colors.green} />
-                  <View style={styles.publishedText}>
-                    <Text style={shared.cardTitle}>Published</Text>
-                    <Text style={shared.cardMuted}>{shareLink}</Text>
-                  </View>
-                </View>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  activeOpacity={0.85}
-                  onPress={sharePass}
-                  style={styles.primaryButton}
+            <View style={styles.chipWrap}>
+              {COVERS.map((c) => {
+                const selected = coverStyle === c.name;
+                return (
+                  <TouchableOpacity
+                    key={c.name}
+                    onPress={() => setCoverStyle(c.name)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: selected
+                          ? theme.colors.lavender
+                          : theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: selected
+                          ? theme.colors.darkText
+                          : theme.colors.text,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {c.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              COVER IMAGE (UPLOAD OR URL)
+            </Text>
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => void handlePickImage()}
+              style={[
+                styles.secondaryBtn,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name="image-outline"
+                size={18}
+                color={theme.colors.text}
+              />
+              <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
+                Choose Photo from Library
+              </Text>
+            </TouchableOpacity>
+            <TextInput
+              value={photoUrl}
+              onChangeText={setPhotoUrl}
+              placeholder="Or paste https:// image URL"
+              placeholderTextColor={theme.colors.faint}
+              autoCapitalize="none"
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+          </View>
+        ) : null}
+
+        {/* M16: Step 3 - Links & Geofence */}
+        {step === 3 ? (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              MENU OR WEBSITE URL
+            </Text>
+            <TextInput
+              value={menuUrl}
+              onChangeText={setMenuUrl}
+              placeholder="https://yourbusiness.com/menu"
+              placeholderTextColor={theme.colors.faint}
+              autoCapitalize="none"
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              GUEST WI-FI (BACK OF PASS)
+            </Text>
+            <View style={styles.rowGap}>
+              <TextInput
+                value={wifiSsid}
+                onChangeText={setWifiSsid}
+                placeholder="Network SSID"
+                placeholderTextColor={theme.colors.faint}
+                style={[
+                  styles.input,
+                  { flex: 1 },
+                  {
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.text,
+                  },
+                ]}
+              />
+              <TextInput
+                value={wifiPassword}
+                onChangeText={setWifiPassword}
+                placeholder="Password"
+                placeholderTextColor={theme.colors.faint}
+                style={[
+                  styles.input,
+                  { flex: 1 },
+                  {
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.text,
+                  },
+                ]}
+              />
+            </View>
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              FEEDBACK / REVIEW URL
+            </Text>
+            <TextInput
+              value={feedbackUrl}
+              onChangeText={setFeedbackUrl}
+              placeholder="https://g.page/r/..."
+              placeholderTextColor={theme.colors.faint}
+              autoCapitalize="none"
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              CUSTOM LINK
+            </Text>
+            <TextInput
+              value={externalLabel}
+              onChangeText={setExternalLabel}
+              placeholder="Link label (e.g. Book a Table)"
+              placeholderTextColor={theme.colors.faint}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+            <TextInput
+              value={externalUrl}
+              onChangeText={setExternalUrl}
+              placeholder="https://..."
+              placeholderTextColor={theme.colors.faint}
+              autoCapitalize="none"
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              NEARBY GEOFENCE LOCK-SCREEN TEXT
+            </Text>
+            <TextInput
+              value={nearbyText}
+              onChangeText={setNearbyText}
+              placeholder="You're near us - show your card!"
+              placeholderTextColor={theme.colors.faint}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+            <Text style={[styles.helperNote, { color: theme.colors.muted }]}>
+              Apple Wallet supports up to 10 store geofence locations per pass.
+              Manage location coordinates in Settings -&gt; Locations.
+            </Text>
+          </View>
+        ) : null}
+
+        {/* M17: Step 4 - Live Preview & Publish */}
+        {step === 4 ? (
+          <View style={{ gap: 14 }}>
+            <View style={styles.previewControls}>
+              {(["apple", "google", "web"] as const).map((plat) => {
+                const active = previewPlatform === plat;
+                return (
+                  <TouchableOpacity
+                    key={plat}
+                    onPress={() => setPreviewPlatform(plat)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active
+                          ? theme.colors.lavender
+                          : theme.colors.surface,
+                        borderColor: theme.colors.border,
+                        flex: 1,
+                        alignItems: "center",
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: active
+                          ? theme.colors.darkText
+                          : theme.colors.text,
+                        fontSize: 13,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {plat === "apple"
+                        ? "Apple"
+                        : plat === "google"
+                          ? "Google"
+                          : "Web"}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+              <TouchableOpacity
+                onPress={() => setShowBack((v) => !v)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    alignItems: "center",
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: theme.colors.lavenderDeep,
+                    fontSize: 13,
+                    fontWeight: "700",
+                  }}
                 >
-                  <Text style={styles.primaryButtonText}>Share the pass</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  activeOpacity={0.85}
-                  onPress={() => setStep(0)}
-                  style={styles.secondaryButton}
+                  {showBack ? "Front" : "Back"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <PassPreview
+              draft={{
+                businessName,
+                reward: rewardText,
+                target,
+                brandColor: cleanHex,
+                cover: coverStyle,
+                photoUrl,
+                menuUrl,
+                wifiSsid,
+                wifiPassword,
+                feedbackUrl,
+                externalLabel,
+                externalUrl,
+                nearbyText,
+                expirySummary,
+              }}
+              stamps={Math.min(3, target)}
+              qrValue={publishedUrl}
+              platform={previewPlatform}
+              showBack={showBack}
+            />
+
+            <TouchableOpacity
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void handleSaveAndPublish()}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: theme.colors.lavender },
+              ]}
+            >
+              {busy ? (
+                <ActivityIndicator color={theme.colors.darkText} />
+              ) : (
+                <Text
+                  style={[
+                    styles.primaryBtnText,
+                    { color: theme.colors.darkText },
+                  ]}
                 >
-                  <Text style={styles.secondaryButtonText}>Edit pass</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
+                  Save & Publish Pass
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <View style={styles.rowGap}>
               <TouchableOpacity
                 accessibilityRole="button"
-                activeOpacity={0.85}
-                onPress={() => setPublished(true)}
-                style={styles.primaryButton}
+                onPress={() => void handleShare()}
+                style={[
+                  styles.secondaryBtn,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    flex: 1,
+                  },
+                ]}
               >
-                <Text style={styles.primaryButtonText}>Publish pass</Text>
+                <Ionicons
+                  name="share-outline"
+                  size={18}
+                  color={theme.colors.text}
+                />
+                <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
+                  Share Link
+                </Text>
               </TouchableOpacity>
-            )}
-          </View>
-        )}
 
-        {step < 3 && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={onInstallTestPass}
+                style={[
+                  styles.secondaryBtn,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    flex: 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="wallet-outline"
+                  size={18}
+                  color={theme.colors.text}
+                />
+                <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
+                  Install Test Pass
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+
+        {error ? (
+          <Text style={[styles.errorText, { color: theme.colors.red }]}>
+            {error}
+          </Text>
+        ) : null}
+
+        {step < 4 ? (
           <TouchableOpacity
             accessibilityRole="button"
-            activeOpacity={0.85}
-            onPress={() => setStep(step + 1)}
-            style={styles.primaryButton}
+            onPress={() => setStep((s) => (s + 1) as 1 | 2 | 3 | 4)}
+            style={[
+              styles.primaryBtn,
+              { backgroundColor: theme.colors.lavender, marginTop: 14 },
+            ]}
           >
-            <Text style={styles.primaryButtonText}>
-              {step === 0 ? "Continue to Design" : step === 1 ? "Continue to Links" : "Continue to Preview"}
+            <Text
+              style={[styles.primaryBtnText, { color: theme.colors.darkText }]}
+            >
+              Next Step
             </Text>
           </TouchableOpacity>
-        )}
-        {step > 0 && step < 3 && (
-          <TouchableOpacity
-            accessibilityRole="button"
-            activeOpacity={0.85}
-            onPress={() => setStep(step - 1)}
-            style={styles.secondaryButton}
-          >
-            <Text style={styles.secondaryButtonText}>Back</Text>
-          </TouchableOpacity>
-        )}
+        ) : null}
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  backButton: {
-    alignItems: "center",
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderRadius: 999,
+  bigNum: {
+    fontSize: 22,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  card: {
+    borderRadius: spacing.radiusCard,
     borderWidth: 1,
-    height: 48,
-    justifyContent: "center",
-    width: 48,
+    gap: 12,
+    padding: spacing.card,
   },
   chip: {
-    backgroundColor: colors.surface2,
     borderRadius: spacing.radiusPill,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 40,
+    paddingHorizontal: 14,
   },
-  chipText: {
-    color: colors.text,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  chips: {
+  chipWrap: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    marginTop: 18,
   },
-  clearButton: {
+  contrastBadge: {
     alignItems: "center",
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderRadius: spacing.radiusPill,
-    borderWidth: 1,
-    justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: 16,
-  },
-  clearButtonText: {
-    color: colors.muted,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  coverDot: {
-    borderRadius: 999,
-    height: 14,
-    width: 14,
-  },
-  coverDots: {
-    flexDirection: "row",
-    gap: 4,
-  },
-  coverName: {
-    color: colors.text,
-    flex: 1,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  coverRow: {
-    alignItems: "center",
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
     borderRadius: spacing.radiusInner,
     borderWidth: 1,
     flexDirection: "row",
-    gap: 12,
+    gap: 8,
+    padding: 12,
+  },
+  errorText: {
     marginTop: 10,
-    minHeight: 56,
-    paddingHorizontal: 16,
-  },
-  coverRowActive: {
-    borderColor: colors.lavender,
-    borderWidth: 2,
-  },
-  fieldLabel: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: "600",
-    marginTop: 18,
+    ...type.caption,
   },
   header: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12,
+    justifyContent: "space-between",
     paddingHorizontal: spacing.screen,
-    paddingTop: 8,
+    paddingVertical: 10,
   },
   headerTitle: {
-    color: colors.text,
-    flex: 1,
-    textAlign: "center",
     ...type.section,
   },
-  hint: {
-    color: colors.faint,
-    marginTop: 10,
+  helperNote: {
     ...type.caption,
-    lineHeight: 18,
+  },
+  iconBtn: {
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: 1,
+    height: spacing.touchMin,
+    justifyContent: "center",
+    width: spacing.touchMin,
   },
   input: {
-    backgroundColor: colors.surface2,
     borderRadius: spacing.radiusInner,
-    color: colors.text,
-    fontSize: 16,
-    marginTop: 8,
-    minHeight: 56,
-    paddingHorizontal: 16,
+    borderWidth: 1,
+    fontSize: 15,
+    minHeight: 48,
+    paddingHorizontal: 14,
   },
-  primaryButton: {
+  label: {
+    ...type.label,
+    marginTop: 4,
+  },
+  previewControls: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  primaryBtn: {
     alignItems: "center",
-    backgroundColor: colors.lavender,
     borderRadius: spacing.radiusPill,
     justifyContent: "center",
-    marginTop: 18,
-    minHeight: 56,
-    paddingHorizontal: 24,
+    minHeight: 52,
+    paddingHorizontal: 18,
   },
-  primaryButtonText: {
-    color: colors.darkText,
+  primaryBtnText: {
     fontSize: 15,
     fontWeight: "700",
-  },
-  publishedCard: {
-    marginTop: 18,
-  },
-  publishedRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 12,
-  },
-  publishedText: {
-    flex: 1,
-    gap: 4,
   },
   root: {
-    backgroundColor: colors.background,
     flex: 1,
-    paddingTop: 56,
   },
-  secondaryButton: {
+  rowGap: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  scroll: {
+    paddingBottom: 48,
+    paddingHorizontal: spacing.screen,
+  },
+  secondaryBtn: {
     alignItems: "center",
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
     borderRadius: spacing.radiusPill,
     borderWidth: 1,
-    justifyContent: "center",
-    marginTop: 10,
-    minHeight: 56,
-    paddingHorizontal: 24,
-  },
-  secondaryButtonText: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  step: {
-    alignItems: "center",
-    flex: 1,
+    flexDirection: "row",
     gap: 6,
     justifyContent: "center",
-    minHeight: spacing.touchMin,
+    minHeight: 48,
+    paddingHorizontal: 14,
   },
-  stepDot: {
+  stepBar: {
+    flexDirection: "row",
+    gap: 6,
+    marginBottom: 12,
+    paddingHorizontal: spacing.screen,
+  },
+  stepPill: {
     alignItems: "center",
-    backgroundColor: colors.surface2,
-    borderRadius: 999,
-    height: 32,
+    borderRadius: spacing.radiusPill,
+    borderWidth: 1,
+    flex: 1,
     justifyContent: "center",
-    width: 32,
+    minHeight: 38,
+    paddingHorizontal: 6,
   },
-  stepDotActive: {
-    backgroundColor: colors.lavender,
-  },
-  stepDotDone: {
-    backgroundColor: colors.surface,
-    borderColor: colors.green,
-    borderWidth: 1.5,
-  },
-  stepDotText: {
-    color: colors.muted,
-    fontSize: 13,
+  stepPillText: {
+    fontSize: 12,
     fontWeight: "700",
   },
-  stepDotTextActive: {
-    color: colors.darkText,
-  },
-  stepLabel: {
-    color: colors.faint,
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  stepLabelActive: {
-    color: colors.text,
-  },
-  stepper: {
+  stepperRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 20,
-    marginTop: 12,
-  },
-  stepperButton: {
-    alignItems: "center",
-    backgroundColor: colors.surface2,
-    borderRadius: 999,
-    height: 56,
-    justifyContent: "center",
-    width: 56,
-  },
-  stepperButtonDisabled: {
-    opacity: 0.4,
-  },
-  stepperButtonText: {
-    color: colors.text,
-    fontSize: 24,
-    fontWeight: "600",
-  },
-  steps: {
-    flexDirection: "row",
-    paddingHorizontal: spacing.screen,
-    paddingVertical: 18,
-  },
-  sub: {
-    color: colors.muted,
-    marginTop: 6,
-    ...type.body,
+    justifyContent: "space-between",
+    paddingVertical: 4,
   },
   swatch: {
     borderRadius: 999,
-    height: 48,
-    width: 48,
+    height: 44,
+    width: 44,
   },
-  swatchActive: {
-    borderColor: colors.white,
-    borderWidth: 3,
-  },
-  swatches: {
+  swatchRow: {
     flexDirection: "row",
-    gap: 12,
-    marginTop: 12,
-  },
-  targetNumber: {
-    color: colors.text,
-    minWidth: 40,
-    textAlign: "center",
-    ...type.heroSmall,
-  },
-  title: {
-    color: colors.text,
-    ...type.title,
+    flexWrap: "wrap",
+    gap: 10,
   },
 });

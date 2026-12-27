@@ -1,9 +1,14 @@
 import { StyleSheet, Text, View } from "react-native";
-import { colors, gradientChart, type } from "../theme";
-import type { DayStat } from "../data";
+import { gradientChart, type, useTheme } from "../theme";
+
+export interface ChartBarPoint {
+  label: string;
+  stamps: number;
+}
 
 interface BarChartProps {
-  data: DayStat[];
+  data: ChartBarPoint[];
+  subtitle?: string;
 }
 
 const BAR_COLORS = [
@@ -16,43 +21,57 @@ const BAR_COLORS = [
   "#FFD9A8",
 ];
 
-export function BarChart({ data }: BarChartProps) {
+export function BarChart({ data, subtitle }: BarChartProps) {
+  const { theme } = useTheme();
   const max = Math.max(1, ...data.map((d) => d.stamps));
   return (
     <View>
       <View style={styles.bars}>
         {data.map((d, i) => (
-          <View key={d.day} style={styles.column}>
+          <View key={`${d.label}-${i}`} style={styles.column}>
             <View style={styles.barWrap}>
               <View
                 style={[
                   styles.bar,
                   {
                     backgroundColor: BAR_COLORS[i % BAR_COLORS.length],
-                    height: Math.max(6, (d.stamps / max) * 120),
+                    height: d.stamps === 0 ? 4 : Math.max(8, (d.stamps / max) * 116),
+                    opacity: d.stamps === 0 ? 0.3 : 1,
                   },
                 ]}
               />
             </View>
-            <Text style={styles.day}>{d.day}</Text>
-            <Text style={styles.value}>{d.stamps}</Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.day, { color: theme.colors.muted }]}
+            >
+              {d.label}
+            </Text>
+            <Text style={[styles.value, { color: theme.colors.text }]}>
+              {d.stamps}
+            </Text>
           </View>
         ))}
       </View>
-      <Text style={styles.note}>
-        Lavender to peach, left to right, shows the week at a glance.
-      </Text>
+      {subtitle ? (
+        <Text style={[styles.note, { color: theme.colors.faint }]}>
+          {subtitle}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
 export function ChartLegend() {
+  const { theme } = useTheme();
   return (
     <View style={styles.legend}>
       {gradientChart.map((c) => (
         <View key={c} style={[styles.swatch, { backgroundColor: c }]} />
       ))}
-      <Text style={styles.legendText}>Stamps per day</Text>
+      <Text style={[styles.legendText, { color: theme.colors.muted }]}>
+        Stamps recorded
+      </Text>
     </View>
   );
 }
@@ -66,18 +85,18 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     flex: 1,
     justifyContent: "flex-end",
+    width: "100%",
   },
   bars: {
     flexDirection: "row",
-    gap: 8,
-    height: 168,
+    gap: 6,
+    height: 164,
   },
   column: {
     alignItems: "center",
     flex: 1,
   },
   day: {
-    color: colors.muted,
     marginTop: 8,
     ...type.caption,
   },
@@ -85,15 +104,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     gap: 6,
-    marginTop: 12,
+    marginTop: 10,
   },
   legendText: {
-    color: colors.muted,
     ...type.caption,
   },
   note: {
-    color: colors.faint,
-    marginTop: 12,
+    marginTop: 10,
     ...type.caption,
   },
   swatch: {
@@ -102,9 +119,9 @@ const styles = StyleSheet.create({
     width: 10,
   },
   value: {
-    color: colors.text,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
     marginTop: 2,
   },
 });

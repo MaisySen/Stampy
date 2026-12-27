@@ -1,82 +1,166 @@
-import { useEffect, useRef, useState } from "react";
-import { Platform, ScrollView, StyleSheet, View } from "react-native";
-import { StatusBar } from "expo-status-bar";
-import { colors, shared } from "./src/theme";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  DEMO_STAFF_CODE,
-  STAMPS_TO_REWARD,
-  demoBusiness,
-  demoCustomers,
-  emptyBusiness,
-  emptyCustomers,
-} from "./src/data";
-import type { BusinessState, Customer, StampMethod } from "./src/data";
-import { dayString } from "./src/lib/fraud";
-import { businessSlug, passShareLink } from "./src/lib/pass";
-import { derivePassState } from "./src/lib/pass";
-import type { PassState } from "./src/lib/pass";
-import { OfflineStampQueue } from "./src/lib/offlineQueue";
+  ActivityIndicator,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { StatusBar } from "expo-status-bar";
+import { ApiError, apiClient, generateIdempotencyKey } from "./src/lib/api";
+import { authSession } from "./src/lib/auth";
+import type {
+  LocationRecord,
+  MerchantSummary,
+  ProgramRecord,
+  UserProfile,
+} from "./src/lib/contracts";
+import { OfflineStampQueue, type QueuedStamp } from "./src/lib/offlineQueue";
 import { startOfflineStampQueue } from "./src/lib/offlineQueueStartup";
-import { createOfflineSyncDrain } from "./src/lib/offlineSync";
-import { createStampSenderForOrigin } from "./src/lib/stampSender";
-import { walletOrigin } from "./src/lib/walletConfig";
-import type { OfflineSyncDrain } from "./src/lib/offlineSync";
-import { BottomNav } from "./src/components/BottomNav";
-import type { TabKey } from "./src/components/BottomNav";
-import { WalletScreen } from "./src/screens/WalletScreen";
+import {
+  createOfflineSyncDrain,
+  type OfflineSyncDrain,
+} from "./src/lib/offlineSync";
+import {
+  allowedTabsForRole,
+  BottomNav,
+  type TabKey,
+} from "./src/components/BottomNav";
+import { LocationSwitcherModal } from "./src/components/LocationSwitcherModal";
+import { AuthScreen } from "./src/screens/AuthScreen";
+import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { StampScreen } from "./src/screens/StampScreen";
-import { AnalyticsScreen } from "./src/screens/AnalyticsScreen";
 import { ProgramScreen } from "./src/screens/ProgramScreen";
 import { PassBuilderScreen } from "./src/screens/PassBuilderScreen";
 import { PassInstallScreen } from "./src/screens/PassInstallScreen";
-import { LegalScreen } from "./src/screens/LegalScreen";
-import type { LegalPage } from "./src/screens/LegalScreen";
+import { AnalyticsScreen } from "./src/screens/AnalyticsScreen";
+import { SettingsScreen } from "./src/screens/SettingsScreen";
+import { LegalScreen, type LegalPage } from "./src/screens/LegalScreen";
+import { spacing, ThemeProvider, type, useTheme } from "./src/theme";
 
-export default function App() {
-  const [tab, setTab] = useState<TabKey>("wallet");
+function StampiesAppShell() {
+  const { theme } = useTheme();
+
+  // M01 Hydration & Auth state
+  const [hydrating, setHydrating] = useState(true);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [merchants, setMerchants] = useState<MerchantSummary[]>([]);
+  const [activeMerchantId, setActiveMerchantId] = useState<string | null>(null);
+  const [locations, setLocations] = useState<LocationRecord[]>([]);
+  const [activeLocationId, setActiveLocationId] = useState<string | null>(null);
+  const [programs, setPrograms] = useState<ProgramRecord[]>([]);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+
+  // Navigation & overlays
+  const [tab, setTab] = useState<TabKey>("scan");
   const [builderOpen, setBuilderOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [legalPage, setLegalPage] = useState<LegalPage | null>(null);
-  const [stamps, setStamps] = useState(5);
-  const [redeemed, setRedeemed] = useState(false);
-  const [business, setBusiness] = useState<BusinessState>(demoBusiness);
-  const [customers, setCustomers] = useState<Customer[]>(demoCustomers);
-  const [lastStampAtMs, setLastStampAtMs] = useState<number | null>(null);
-  const [lastStampDay, setLastStampDay] = useState<string | null>(null);
-  const [birthdayOn, setBirthdayOn] = useState(true);
-  const [nearbyOn, setNearbyOn] = useState(true);
-  const [nfcOn, setNfcOn] = useState(false);
-  const [staffCode, setStaffCode] = useState(DEMO_STAFF_CODE);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
 
-  // The offline stamp queue, started once at app startup. The queue
-  // is created after the persistent store hydrates, so a queued stamp
-  // survives an app restart. Startup never throws and never blocks
-  // the app: a storage failure falls back to an in-memory queue, and
-  // stamping still works. Each stamp is queued here as well as
-  // applied locally, so the queue is the outbox for server sync.
-  // The pass id is the demo customer's pass for this business;
-  // server sync replaces it with the real pass serial.
-  // The sync drain starts with the queue. Its sender comes from the
-  // Wallet origin in app.json extra: when walletOrigin is set, the
-  // real sender posts each queued stamp to POST /wallet/stamps and
-  // resolves only on a 200 response. When it is empty, the drain
-  // keeps the unconfigured stub sender, leaves stamps queued, and
-  // burns no retry. Stamping works normally with sync unconfigured,
-  // and a sender failure never blocks stamping. The drain does not
-  // change for the swap.
+  // M26 Counter Kiosk Mode lock
+  const [kioskStaffName, setKioskStaffName] = useState<string | null>(null);
+  const [unlockOpen, setUnlockOpen] = useState(false);
+  const [unlockPin, setUnlockPin] = useState("");
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+
+  // M12 Offline Queue & Authenticated Sync Drain
   const queueRef = useRef<OfflineStampQueue | null>(null);
   const syncRef = useRef<OfflineSyncDrain | null>(null);
+  const activeLocationRef = useRef<string | null>(null);
+  const [pendingQueue, setPendingQueue] = useState<QueuedStamp[]>([]);
+  const [droppedQueue, setDroppedQueue] = useState<QueuedStamp[]>([]);
+
+  activeLocationRef.current = activeLocationId;
+
+  const refreshQueueSnapshot = useCallback(() => {
+    const q = queueRef.current;
+    if (!q) return;
+    setPendingQueue(q.pending());
+    setDroppedQueue(q.dropped());
+  }, []);
+
+  const loadWorkspace = useCallback(async (businessId: string) => {
+    setWorkspaceLoading(true);
+    try {
+      const res = await apiClient.getMerchant(businessId);
+      setLocations(res.locations ?? []);
+      setActiveLocationId((prev) => {
+        if (prev && res.locations.some((l) => l.id === prev)) {
+          return prev;
+        }
+        return res.locations[0]?.id ?? null;
+      });
+      setPrograms(res.programs ?? []);
+    } catch {
+      // Keep prior state if network blips
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }, []);
+
+  // M01: Hydrate SecureStore session on startup
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const session = await authSession.hydrate();
+        if (cancelled) return;
+        if (session) {
+          const me = await apiClient.getMe();
+          if (cancelled) return;
+          setUser(me.user);
+          setMerchants(me.merchants ?? []);
+          if (me.merchants.length > 0) {
+            const firstId = me.merchants[0].businessId;
+            setActiveMerchantId(firstId);
+            await loadWorkspace(firstId);
+          }
+        }
+      } catch {
+        await authSession.clearSession();
+        if (!cancelled) {
+          setUser(null);
+          setMerchants([]);
+          setActiveMerchantId(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setHydrating(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadWorkspace]);
+
+  // Offline queue + authenticated Bearer sender
   useEffect(() => {
     let cancelled = false;
     startOfflineStampQueue().then((queue) => {
-      if (cancelled) {
-        return;
-      }
+      if (cancelled) return;
       queueRef.current = queue;
-      const drain = createOfflineSyncDrain(
-        queue,
-        createStampSenderForOrigin(walletOrigin()),
-      );
+      refreshQueueSnapshot();
+      const drain = createOfflineSyncDrain(queue, async (stamp) => {
+        const locId = activeLocationRef.current ?? "default";
+        await apiClient.issueStamp(
+          {
+            businessId: stamp.businessId,
+            passId: stamp.passId,
+            locationId: locId,
+            method: "QR",
+            count: 1,
+          },
+          stamp.id,
+        );
+        refreshQueueSnapshot();
+      });
       syncRef.current = drain;
       drain.start();
     });
@@ -85,168 +169,507 @@ export default function App() {
       syncRef.current?.stop();
       syncRef.current = null;
     };
-  }, []);
+  }, [refreshQueueSnapshot]);
 
-  function addStamp(method: StampMethod) {
-    if (stamps >= STAMPS_TO_REWARD) {
+  const activeMerchant =
+    merchants.find((m) => m.businessId === activeMerchantId) ??
+    merchants[0] ??
+    null;
+  const activeLocation =
+    locations.find((l) => l.id === activeLocationId) ?? locations[0] ?? null;
+  const activeProgram = programs[0] ?? null;
+
+  // Enforce role-aware active tab
+  useEffect(() => {
+    if (!activeMerchant) return;
+    const allowed = allowedTabsForRole(activeMerchant.role);
+    if (!allowed.includes(tab)) {
+      setTab(allowed[0] ?? "settings");
+    }
+  }, [activeMerchant, tab]);
+
+  function handleAuthenticated(payload: {
+    user: UserProfile | null;
+    merchants: MerchantSummary[];
+  }) {
+    setUser(payload.user);
+    setMerchants(payload.merchants);
+    if (payload.merchants.length > 0) {
+      const firstId = payload.merchants[0].businessId;
+      setActiveMerchantId(firstId);
+      void loadWorkspace(firstId);
+    } else {
+      setActiveMerchantId(null);
+    }
+  }
+
+  function handleSignedOut() {
+    setUser(null);
+    setMerchants([]);
+    setActiveMerchantId(null);
+    setLocations([]);
+    setActiveLocationId(null);
+    setPrograms([]);
+    setKioskStaffName(null);
+    setBuilderOpen(false);
+    setInstallOpen(false);
+  }
+
+  function handleEnqueueOfflineStamp(passId: string) {
+    if (!activeMerchant || !queueRef.current) return;
+    queueRef.current.enqueue({
+      id: generateIdempotencyKey(),
+      passId,
+      businessId: activeMerchant.businessId,
+      createdAtMs: Date.now(),
+    });
+    refreshQueueSnapshot();
+  }
+
+  async function handleSyncNow() {
+    if (!syncRef.current) return;
+    await syncRef.current.drain();
+    refreshQueueSnapshot();
+  }
+
+  function handleRetryDropped() {
+    const q = queueRef.current;
+    if (!q) return;
+    const dropped = q.dropped();
+    q.clear();
+    for (const item of dropped) {
+      q.enqueue({
+        id: item.id,
+        passId: item.passId,
+        businessId: item.businessId,
+        createdAtMs: item.createdAtMs,
+      });
+    }
+    refreshQueueSnapshot();
+    void handleSyncNow();
+  }
+
+  function handleClearQueue() {
+    queueRef.current?.clear();
+    refreshQueueSnapshot();
+  }
+
+  async function handleUnlockKioskConfirm() {
+    if (!activeMerchant) return;
+    if (!/^\d{4,6}$/.test(unlockPin)) {
+      setUnlockError("Enter a 4 to 6 digit staff PIN.");
       return;
     }
-    const next = stamps + 1;
-    setStamps(next);
-    // A stamp on a fresh card clears the claimed state: the new card
-    // starts at 0 stamps and the reward claimed message goes away.
-    setRedeemed(false);
-    const now = new Date();
-    const stampId = `r-${now.getTime()}`;
-    setLastStampAtMs(now.getTime());
-    setLastStampDay(dayString(now));
-    // Queue the stamp for server sync as well as applying it locally.
-    // The queue may not be ready yet on a very early stamp; the local
-    // stamp still applies. A failed or missing store never blocks this.
-    queueRef.current?.enqueue({
-      id: stampId,
-      passId: `stampies-${businessSlug(business.name)}`,
-      businessId: businessSlug(business.name),
-      createdAtMs: now.getTime(),
-    });
-    setBusiness((prev) => ({
-      ...prev,
-      recent: [
-        {
-          id: stampId,
-          customer: "You",
-          method,
-          time: "Just now",
-        },
-        ...prev.recent,
-      ].slice(0, 5),
-      split: { ...prev.split, [method]: prev.split[method] + 1 },
-      stampsGiven: prev.stampsGiven + 1,
-      visitors: prev.visitors,
-    }));
+    setUnlockBusy(true);
+    setUnlockError(null);
+    try {
+      const res = await apiClient.verifyStaffPin(
+        activeMerchant.businessId,
+        unlockPin,
+      );
+      if (res.verified) {
+        setKioskStaffName(null);
+        setUnlockOpen(false);
+        setUnlockPin("");
+      } else {
+        setUnlockError("Incorrect PIN.");
+      }
+    } catch (err) {
+      setUnlockError(
+        err instanceof ApiError ? err.message : "Could not verify PIN.",
+      );
+    } finally {
+      setUnlockBusy(false);
+    }
   }
 
-  function redeemReward() {
-    setStamps(0);
-    setRedeemed(true);
-    setTab("wallet");
+  const topPad = Platform.OS === "ios" ? 56 : Platform.OS === "android" ? 40 : 16;
+
+  // Legal overlay works from both Auth and Settings
+  if (legalPage !== null) {
+    return (
+      <View
+        style={[
+          styles.root,
+          { backgroundColor: theme.colors.background, paddingTop: topPad },
+        ]}
+      >
+        <StatusBar style={theme.isDark ? "light" : "dark"} />
+        <LegalScreen page={legalPage} onClose={() => setLegalPage(null)} />
+      </View>
+    );
   }
 
-  // The Wallet screen shows the four pass states distinctly. The demo
-  // card has no expiry date, so the expired state only appears when a
-  // real pass carries one. The state machine is the same one the
-  // server uses, so the app and the backend agree on the state.
-  const passState: PassState = redeemed
-    ? "redeemed"
-    : derivePassState({ stamps, target: STAMPS_TO_REWARD });
-
-  function clearDemoData() {
-    setBusiness(emptyBusiness);
-    setCustomers(emptyCustomers);
-    setLastStampAtMs(null);
-    setLastStampDay(null);
+  // M01: Splash while hydrating SecureStore session
+  if (hydrating) {
+    return (
+      <View
+        style={[
+          styles.splash,
+          { backgroundColor: theme.colors.background },
+        ]}
+      >
+        <StatusBar style={theme.isDark ? "light" : "dark"} />
+        <Text style={[styles.splashTitle, { color: theme.colors.text }]}>
+          Stampies
+        </Text>
+        <ActivityIndicator
+          size="large"
+          color={theme.colors.lavender}
+          style={{ marginTop: 16 }}
+        />
+      </View>
+    );
   }
 
-  function restoreDemoData() {
-    setBusiness(demoBusiness);
-    setCustomers(demoCustomers);
+  // M02-M04: Auth flow
+  if (!user && !authSession.getAccessToken()) {
+    return (
+      <View
+        style={[
+          styles.root,
+          { backgroundColor: theme.colors.background, paddingTop: topPad },
+        ]}
+      >
+        <StatusBar style={theme.isDark ? "light" : "dark"} />
+        <AuthScreen
+          onAuthenticated={handleAuthenticated}
+          onOpenLegal={setLegalPage}
+        />
+      </View>
+    );
   }
 
-  function changeStaffCode(value: string) {
-    const digits = value.replace(/[^0-9]/g, "").slice(0, 4);
-    setStaffCode(digits);
+  // M05: First-time merchant onboarding
+  if (!activeMerchant) {
+    return (
+      <View
+        style={[
+          styles.root,
+          { backgroundColor: theme.colors.background, paddingTop: topPad },
+        ]}
+      >
+        <StatusBar style={theme.isDark ? "light" : "dark"} />
+        <OnboardingScreen
+          onComplete={({ merchant, location, program }) => {
+            setMerchants([merchant]);
+            setActiveMerchantId(merchant.businessId);
+            setLocations([location]);
+            setActiveLocationId(location.id);
+            setPrograms([program]);
+            setTab("scan");
+          }}
+          onSignOut={() => {
+            void apiClient.logout().then(handleSignedOut);
+          }}
+        />
+      </View>
+    );
   }
 
-  return (
-    <View style={styles.root}>
-      <StatusBar style="light" />
-      {installOpen ? (
-        <ScrollView
-          contentContainerStyle={shared.scroll}
-          showsVerticalScrollIndicator={false}
-          style={shared.screen}
-        >
-          <PassInstallScreen
-            businessName={business.name}
-            reward={business.reward}
-            stamps={stamps}
-            target={STAMPS_TO_REWARD}
-            platform={Platform.OS === "ios" ? "apple" : "google"}
-            shareLink={passShareLink(business.name)}
-            onClose={() => setInstallOpen(false)}
-          />
-        </ScrollView>
-      ) : builderOpen ? (
+  // Full-screen Pass Install modal
+  if (installOpen && activeProgram) {
+    return (
+      <View
+        style={[
+          styles.root,
+          { backgroundColor: theme.colors.background, paddingTop: topPad },
+        ]}
+      >
+        <StatusBar style={theme.isDark ? "light" : "dark"} />
+        <PassInstallScreen
+          program={activeProgram}
+          onClose={() => setInstallOpen(false)}
+        />
+      </View>
+    );
+  }
+
+  // Full-screen Pass Builder modal
+  if (builderOpen && activeProgram) {
+    return (
+      <View
+        style={[
+          styles.root,
+          { backgroundColor: theme.colors.background, paddingTop: topPad },
+        ]}
+      >
+        <StatusBar style={theme.isDark ? "light" : "dark"} />
         <PassBuilderScreen
-          initialName={business.name}
-          initialReward={business.reward}
+          merchant={activeMerchant}
+          program={activeProgram}
+          onSaved={(updated) => {
+            setPrograms((prev) =>
+              prev.map((p) => (p.id === updated.id ? updated : p)),
+            );
+          }}
+          onInstallTestPass={() => {
+            setBuilderOpen(false);
+            setInstallOpen(true);
+          }}
           onClose={() => setBuilderOpen(false)}
         />
-      ) : legalPage !== null ? (
-        <LegalScreen page={legalPage} onClose={() => setLegalPage(null)} />
+      </View>
+    );
+  }
+
+  const effectiveTab: TabKey = kioskStaffName !== null ? "scan" : tab;
+
+  return (
+    <View
+      style={[
+        styles.root,
+        { backgroundColor: theme.colors.background, paddingTop: topPad },
+      ]}
+    >
+      <StatusBar style={theme.isDark ? "light" : "dark"} />
+
+      {workspaceLoading && locations.length === 0 ? (
+        <View style={styles.splash}>
+          <ActivityIndicator size="large" color={theme.colors.lavender} />
+        </View>
       ) : (
-        <>
-          <ScrollView
-            contentContainerStyle={shared.scroll}
-            showsVerticalScrollIndicator={false}
-            style={shared.screen}
-          >
-        {tab === "wallet" && (
-          <WalletScreen
-            businessName={business.name}
-            reward={business.reward}
-            stamps={stamps}
-            passState={passState}
-            onRedeem={redeemReward}
-            onGoToStamp={() => setTab("stamp")}
-            onAddToWallet={() => setInstallOpen(true)}
-          />
-        )}
-        {tab === "stamp" && (
-          <StampScreen
-            stamps={stamps}
-            staffCode={staffCode}
-            lastStampAtMs={lastStampAtMs}
-            lastStampDay={lastStampDay}
-            onStamp={addStamp}
-          />
-        )}
-        {tab === "analytics" && (
-          <AnalyticsScreen
-            business={business}
-            customers={customers}
-            onClear={clearDemoData}
-            onRestore={restoreDemoData}
-          />
-        )}
-        {tab === "program" && (
-          <ProgramScreen
-            businessName={business.name}
-            reward={business.reward}
-            birthdayOn={birthdayOn}
-            nearbyOn={nearbyOn}
-            nfcOn={nfcOn}
-            staffCode={staffCode}
-            onToggleBirthday={setBirthdayOn}
-            onToggleNearby={setNearbyOn}
-            onToggleNfc={setNfcOn}
-            onStaffCodeChange={changeStaffCode}
-            onBuildPass={() => setBuilderOpen(true)}
-            onOpenLegal={setLegalPage}
-          />
-        )}
-          </ScrollView>
-          <BottomNav active={tab} onSelect={setTab} />
-        </>
+        <ScrollView
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingBottom: kioskStaffName !== null ? 40 : 124 },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          {effectiveTab === "scan" ? (
+            <StampScreen
+              merchant={activeMerchant}
+              location={activeLocation}
+              program={activeProgram}
+              kioskStaffName={kioskStaffName}
+              pendingQueue={pendingQueue}
+              droppedQueue={droppedQueue}
+              onOpenLocationSwitcher={() => setSwitcherOpen(true)}
+              onUnlockKiosk={() => {
+                setUnlockPin("");
+                setUnlockError(null);
+                setUnlockOpen(true);
+              }}
+              onEnqueueOfflineStamp={handleEnqueueOfflineStamp}
+              onSyncNow={handleSyncNow}
+              onRetryDropped={handleRetryDropped}
+              onClearQueue={handleClearQueue}
+            />
+          ) : null}
+
+          {effectiveTab === "pass" ? (
+            <ProgramScreen
+              merchant={activeMerchant}
+              program={activeProgram}
+              onProgramUpdated={(updated) => {
+                setPrograms((prev) =>
+                  prev.map((p) => (p.id === updated.id ? updated : p)),
+                );
+              }}
+              onOpenBuilder={() => setBuilderOpen(true)}
+              onOpenTestPass={() => setInstallOpen(true)}
+            />
+          ) : null}
+
+          {effectiveTab === "stats" ? (
+            <AnalyticsScreen
+              merchant={activeMerchant}
+              locations={locations}
+              activeLocationId={activeLocationId}
+            />
+          ) : null}
+
+          {effectiveTab === "settings" ? (
+            <SettingsScreen
+              user={user}
+              merchant={activeMerchant}
+              locations={locations}
+              onLocationsChanged={setLocations}
+              onOpenLocationSwitcher={() => setSwitcherOpen(true)}
+              onEnterKioskMode={(staffName) => {
+                setKioskStaffName(staffName);
+                setTab("scan");
+              }}
+              onOpenLegal={setLegalPage}
+              onSignedOut={handleSignedOut}
+            />
+          ) : null}
+        </ScrollView>
       )}
+
+      {kioskStaffName === null ? (
+        <BottomNav
+          active={effectiveTab}
+          role={activeMerchant.role}
+          onSelect={setTab}
+        />
+      ) : null}
+
+      <LocationSwitcherModal
+        visible={switcherOpen}
+        merchants={merchants}
+        activeMerchantId={activeMerchant.businessId}
+        locations={locations}
+        activeLocationId={activeLocationId}
+        onSelectMerchant={(businessId) => {
+          setActiveMerchantId(businessId);
+          void loadWorkspace(businessId);
+        }}
+        onSelectLocation={(locationId) => setActiveLocationId(locationId)}
+        onClose={() => setSwitcherOpen(false)}
+      />
+
+      {/* Kiosk Unlock PIN Modal */}
+      <Modal
+        visible={unlockOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setUnlockOpen(false)}
+      >
+        <View style={styles.centerBackdrop}>
+          <View
+            style={[
+              styles.dialogCard,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.dialogTitle, { color: theme.colors.text }]}>
+              Unlock Counter Kiosk Mode
+            </Text>
+            <Text style={{ color: theme.colors.muted, ...type.body }}>
+              Enter a staff PIN to unlock full merchant navigation.
+            </Text>
+            <TextInput
+              value={unlockPin}
+              onChangeText={(v) =>
+                setUnlockPin(v.replace(/[^0-9]/g, "").slice(0, 6))
+              }
+              placeholder="4-6 digit PIN"
+              placeholderTextColor={theme.colors.faint}
+              keyboardType="number-pad"
+              secureTextEntry
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+            {unlockError ? (
+              <Text style={{ color: theme.colors.red, ...type.caption }}>
+                {unlockError}
+              </Text>
+            ) : null}
+            <View style={styles.rowGap}>
+              <TouchableOpacity
+                onPress={() => setUnlockOpen(false)}
+                style={[
+                  styles.secondaryBtn,
+                  {
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    flex: 1,
+                  },
+                ]}
+              >
+                <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={unlockBusy}
+                onPress={() => void handleUnlockKioskConfirm()}
+                style={[
+                  styles.primaryBtn,
+                  { backgroundColor: theme.colors.lavender, flex: 1 },
+                ]}
+              >
+                {unlockBusy ? (
+                  <ActivityIndicator color={theme.colors.darkText} />
+                ) : (
+                  <Text
+                    style={{ color: theme.colors.darkText, fontWeight: "700" }}
+                  >
+                    Unlock
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
+export default function App() {
+  return (
+    <ThemeProvider initialMode="dark">
+      <StampiesAppShell />
+    </ThemeProvider>
+  );
+}
+
 const styles = StyleSheet.create({
-  root: {
-    backgroundColor: colors.background,
+  centerBackdrop: {
+    backgroundColor: "rgba(0,0,0,0.68)",
     flex: 1,
-    paddingTop: 56,
+    justifyContent: "center",
+    padding: spacing.screen,
+  },
+  dialogCard: {
+    borderRadius: spacing.radiusCard,
+    borderWidth: 1,
+    gap: 12,
+    padding: 20,
+  },
+  dialogTitle: {
+    ...type.section,
+  },
+  input: {
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
+    fontSize: 15,
+    minHeight: 48,
+    paddingHorizontal: 14,
+  },
+  primaryBtn: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: 16,
+  },
+  root: {
+    flex: 1,
+  },
+  rowGap: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  scroll: {
+    paddingHorizontal: spacing.screen,
+    paddingTop: 8,
+  },
+  secondaryBtn: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: 16,
+  },
+  splash: {
+    alignItems: "center",
+    flex: 1,
+    justifyContent: "center",
+  },
+  splashTitle: {
+    ...type.title,
   },
 });

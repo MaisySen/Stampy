@@ -1,0 +1,386 @@
+/* Customer Zero-App Portal Controller (C1, C4-C7) */
+(function () {
+  const UI = window.StampiesUI;
+
+  function showError(message) {
+    const el = document.getElementById("portal-error");
+    if (!el) return;
+    el.textContent = message;
+    el.classList.remove("hidden");
+  }
+
+  function clearError() {
+    const el = document.getElementById("portal-error");
+    if (!el) return;
+    el.textContent = "";
+    el.classList.add("hidden");
+  }
+
+  function showStatus(message) {
+    const el = document.getElementById("portal-status");
+    if (!el) return;
+    el.textContent = message;
+    el.classList.remove("hidden");
+  }
+
+  function detectInAppBrowser() {
+    const ua = navigator.userAgent || "";
+    const isInApp = /Instagram|FBAN|FBAV|FB_IAB|musical_ly|BytedanceWebview|TikTok|Line\/|Snapchat/i.test(ua);
+    const banner = document.getElementById("inapp-banner");
+    if (banner && isInApp) {
+      banner.classList.remove("hidden");
+    }
+  }
+
+  async function apiJson(path, options) {
+    const res = await fetch(UI.apiUrl(path), options);
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const msg = (data && data.error && data.error.message) || `Request failed (${res.status})`;
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  async function downloadApplePass(grantToken) {
+    const res = await fetch(UI.apiUrl("/wallet/apple"), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${grantToken}` },
+    });
+    if (!res.ok) {
+      throw new Error("Could not generate Apple Wallet pass right now.");
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "stampies-pass.pkpass";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  async function openGoogleWallet(grantToken) {
+    const data = await apiJson("/wallet/google", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${grantToken}` },
+    });
+    if (data && data.saveUrl) {
+      window.location.href = data.saveUrl;
+    }
+  }
+
+  function renderStampDots(container, balance, target) {
+    if (!container) return;
+    const total = Math.max(1, Math.min(20, Number(target) || 8));
+    const filled = Math.max(0, Math.min(total, Number(balance) || 0));
+    container.innerHTML = "";
+    for (let i = 1; i <= total; i++) {
+      const dot = document.createElement("div");
+      dot.className = "pass-stamp-dot" + (i <= filled ? " is-filled" : "");
+      dot.innerHTML = i <= filled ? "<span>&#10003;</span>" : `<span>${i}</span>`;
+      container.appendChild(dot);
+    }
+  }
+
+  function applyCardTheme(cardEl, hexColor) {
+    if (!cardEl) return;
+    const bg = /^#[0-9a-fA-F]{6}$/.test(String(hexColor || "")) ? hexColor : "#C9B8FF";
+    const { ink } = UI.pickInkForHex(bg);
+    cardEl.style.setProperty("--brand-color", bg);
+    cardEl.style.setProperty("--brand-ink", ink);
+  }
+
+  async function initEnroll(publicCode) {
+    detectInAppBrowser();
+    const cardPreview = document.getElementById("enroll-card-preview");
+    const businessEl = document.getElementById("enroll-business-name");
+    const categoryEl = document.getElementById("enroll-category");
+    const rewardEl = document.getElementById("enroll-reward-text");
+    const targetBadge = document.getElementById("enroll-target-badge");
+    const stampGrid = document.getElementById("enroll-stamp-grid");
+    const form = document.getElementById("enroll-form");
+    const submitBtn = document.getElementById("enroll-submit");
+    const successBox = document.getElementById("enroll-success");
+    const appleBtn = document.getElementById("btn-apple-wallet");
+    const googleBtn = document.getElementById("btn-google-wallet");
+    const webPassLink = document.getElementById("btn-web-pass");
+
+    try {
+      const data = await apiJson(`/api/v1/public/programs/${encodeURIComponent(publicCode)}`);
+      const program = data.program || {};
+      const business = data.business || {};
+      const target = Number(program.target) || 8;
+      if (businessEl) businessEl.textContent = (business.name || "Stampies Merchant").toUpperCase();
+      if (categoryEl) categoryEl.textContent = business.category || "Loyalty";
+      if (rewardEl) rewardEl.textContent = program.rewardText || "Free Reward";
+      if (targetBadge) targetBadge.textContent = `0 / ${target}`;
+      applyCardTheme(cardPreview, program.brandColor);
+      renderStampDots(stampGrid, 0, target);
+    } catch (err) {
+      showError(err.message);
+    }
+
+    if (!form) return;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      if (submitBtn) submitBtn.disabled = true;
+
+      const nameVal = (document.getElementById("enroll-name")?.value || "").trim();
+      const dayVal = Number(document.getElementById("enroll-bday-day")?.value || 0);
+      const monthVal = Number(document.getElementById("enroll-bday-month")?.value || 0);
+      const emailVal = (document.getElementById("enroll-email")?.value || "").trim();
+      const marketingOptIn = Boolean(document.getElementById("enroll-marketing")?.checked);
+
+      const payload = { marketingOptIn };
+      if (nameVal) payload.customerName = nameVal;
+      if (dayVal >= 1 && dayVal <= 31) payload.birthdayDay = dayVal;
+      if (monthVal >= 1 && monthVal <= 12) payload.birthdayMonth = monthVal;
+      if (emailVal) payload.email = emailVal;
+
+      try {
+        const result = await apiJson(`/api/v1/public/programs/${encodeURIComponent(publicCode)}/enroll`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        form.classList.add("hidden");
+        if (successBox) successBox.classList.remove("hidden");
+
+        if (webPassLink) {
+          webPassLink.href = result.cardUrl || `/card/${encodeURIComponent(result.passToken)}`;
+        }
+        if (appleBtn && result.appleGrant && result.appleGrant.token) {
+          appleBtn.classList.remove("hidden");
+          appleBtn.onclick = () => downloadApplePass(result.appleGrant.token).catch((err) => showError(err.message));
+        }
+        if (googleBtn && result.googleGrant && result.googleGrant.token) {
+          googleBtn.classList.remove("hidden");
+          googleBtn.onclick = () => openGoogleWallet(result.googleGrant.token).catch((err) => showError(err.message));
+        }
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  function normalizeStateLabel(state, rewardAvailable) {
+    const raw = String(state || "").toLowerCase();
+    if (raw === "expired" || raw === "voided") return { label: "Expired", banner: "This pass has expired or been voided. Contact the business for help.", tone: "alert-error" };
+    if (raw === "redeemed") return { label: "Redeemed", banner: "Reward redeemed! Collect your next stamp to start a fresh card.", tone: "alert-success" };
+    if (raw === "reward_ready" || raw === "reward-ready" || rewardAvailable) return { label: "Reward Ready", banner: "Reward unlocked! Show this QR code at the counter to redeem.", tone: "alert-success" };
+    return { label: "Active", banner: "", tone: "" };
+  }
+
+  async function initCard(passToken) {
+    detectInAppBrowser();
+    const cardEl = document.getElementById("live-pass-card");
+    const businessEl = document.getElementById("card-business-name");
+    const rewardEl = document.getElementById("card-reward-text");
+    const stateBadge = document.getElementById("card-state-badge");
+    const balanceEl = document.getElementById("card-balance");
+    const nameEl = document.getElementById("card-customer-name");
+    const stampGrid = document.getElementById("card-stamp-grid");
+    const qrHost = document.getElementById("card-qr");
+    const passIdEl = document.getElementById("card-pass-id");
+    const stateBanner = document.getElementById("card-state-banner");
+    const refreshBtn = document.getElementById("card-refresh");
+    const appleBtn = document.getElementById("card-apple-wallet");
+    const googleBtn = document.getElementById("card-google-wallet");
+    const wifiBox = document.getElementById("card-wifi-box");
+    const wifiSsid = document.getElementById("card-wifi-ssid");
+    const copyWifiBtn = document.getElementById("card-copy-wifi");
+    const linksBox = document.getElementById("card-links-box");
+
+    async function loadCard() {
+      clearError();
+      try {
+        const data = await apiJson(`/api/v1/public/cards/${encodeURIComponent(passToken)}`);
+        const card = data.card || {};
+        const target = Number(card.target) || 8;
+        const balance = Number(card.balance) || 0;
+        const st = normalizeStateLabel(card.state, card.rewardAvailable || balance >= target);
+
+        applyCardTheme(cardEl, card.brandColor);
+        if (businessEl) businessEl.textContent = (card.businessName || "Stampies").toUpperCase();
+        if (rewardEl) rewardEl.textContent = card.rewardText || "Loyalty Reward";
+        if (stateBadge) stateBadge.textContent = st.label;
+        if (balanceEl) balanceEl.textContent = `${balance} / ${target}`;
+        if (nameEl) nameEl.textContent = card.customerName || "";
+        renderStampDots(stampGrid, balance, target);
+
+        const qrPayload = card.passId || passToken;
+        if (qrHost && window.StampiesQR) {
+          window.StampiesQR.mountSvg(qrHost, qrPayload, { label: `Pass QR code ${qrPayload}` });
+        }
+        if (passIdEl) passIdEl.textContent = qrPayload;
+
+        if (stateBanner) {
+          if (st.banner) {
+            stateBanner.className = `alert mt-2 ${st.tone}`;
+            stateBanner.textContent = st.banner;
+          } else {
+            stateBanner.className = "alert mt-2 hidden";
+          }
+        }
+
+        if (appleBtn && data.appleGrant && data.appleGrant.token) {
+          appleBtn.classList.remove("hidden");
+          appleBtn.onclick = () => downloadApplePass(data.appleGrant.token).catch((err) => showError(err.message));
+        }
+        if (googleBtn && data.googleGrant && data.googleGrant.token) {
+          googleBtn.classList.remove("hidden");
+          googleBtn.onclick = () => openGoogleWallet(data.googleGrant.token).catch((err) => showError(err.message));
+        }
+
+        if (wifiBox && card.wifiPassword) {
+          wifiBox.classList.remove("hidden");
+          if (wifiSsid) wifiSsid.textContent = card.wifiSsid || "Guest Wi-Fi";
+          if (copyWifiBtn) {
+            copyWifiBtn.onclick = async () => {
+              try {
+                await navigator.clipboard.writeText(card.wifiPassword);
+                copyWifiBtn.textContent = "Copied!";
+                setTimeout(() => { copyWifiBtn.textContent = "Copy Wi-Fi Password"; }, 2000);
+              } catch {
+                copyWifiBtn.textContent = card.wifiPassword;
+              }
+            };
+          }
+        }
+
+        if (linksBox) {
+          const links = [];
+          if (card.menuUrl) links.push({ label: "Menu", url: card.menuUrl });
+          if (card.feedbackUrl) links.push({ label: "Feedback", url: card.feedbackUrl });
+          if (card.customUrl) links.push({ label: card.customUrlLabel || "Website", url: card.customUrl });
+          if (Array.isArray(card.links)) {
+            for (const item of card.links) {
+              if (item && item.url && item.label) links.push(item);
+            }
+          }
+          if (links.length > 0) {
+            linksBox.classList.remove("hidden");
+            linksBox.innerHTML = links
+              .filter((l) => /^https?:\/\//i.test(l.url))
+              .map((l) => `<a class="btn btn-secondary btn-sm" href="${UI.escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer">${UI.escapeHtml(l.label)}</a>`)
+              .join("");
+          }
+        }
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", loadCard);
+    }
+    await loadCard();
+  }
+
+  async function initPreferences(passToken) {
+    const bizLabel = document.getElementById("pref-business-label");
+    const nameInput = document.getElementById("pref-name");
+    const dayInput = document.getElementById("pref-bday-day");
+    const monthInput = document.getElementById("pref-bday-month");
+    const marketingInput = document.getElementById("pref-marketing");
+    const quickUnsub = document.getElementById("pref-quick-unsub");
+    const form = document.getElementById("pref-form");
+    const deleteBtn = document.getElementById("pref-delete");
+
+    try {
+      const prefs = await apiJson(`/api/v1/public/cards/${encodeURIComponent(passToken)}/preferences`);
+      if (bizLabel) bizLabel.textContent = `Loyalty card for ${prefs.businessName || "this business"}`;
+      if (nameInput) nameInput.value = prefs.customerName || "";
+      if (dayInput && prefs.birthdayDay) dayInput.value = String(prefs.birthdayDay);
+      if (monthInput && prefs.birthdayMonth) monthInput.value = String(prefs.birthdayMonth);
+      if (marketingInput) marketingInput.checked = Boolean(prefs.marketingOptIn);
+    } catch (err) {
+      showError(err.message);
+    }
+
+    if (quickUnsub) {
+      quickUnsub.addEventListener("click", async () => {
+        clearError();
+        try {
+          await apiJson(`/api/v1/public/cards/${encodeURIComponent(passToken)}/preferences`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ marketingOptIn: false }),
+          });
+          if (marketingInput) marketingInput.checked = false;
+          showStatus("Unsubscribed. You will no longer receive marketing or birthday messages.");
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+    }
+
+    if (form) {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearError();
+        const body = {
+          customerName: (nameInput?.value || "").trim(),
+          birthdayDay: dayInput?.value ? Number(dayInput.value) : null,
+          birthdayMonth: monthInput?.value ? Number(monthInput.value) : null,
+          marketingOptIn: Boolean(marketingInput?.checked),
+        };
+        try {
+          await apiJson(`/api/v1/public/cards/${encodeURIComponent(passToken)}/preferences`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          showStatus("Your preferences have been updated.");
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+    }
+
+    if (deleteBtn) {
+      deleteBtn.addEventListener("click", async () => {
+        clearError();
+        if (!window.confirm("Permanently delete your loyalty pass and all personal data? This cannot be undone.")) {
+          return;
+        }
+        try {
+          await apiJson(`/api/v1/public/cards/${encodeURIComponent(passToken)}/preferences`, {
+            method: "DELETE",
+          });
+          if (form) form.classList.add("hidden");
+          deleteBtn.disabled = true;
+          showStatus("Your loyalty pass and personal data have been permanently deleted.");
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+    }
+  }
+
+  function boot() {
+    if (!UI) return;
+    const cfg = UI.readConfig();
+    if (cfg.portalView === "enroll") initEnroll(cfg.publicCode);
+    if (cfg.portalView === "card") initCard(cfg.passToken);
+    if (cfg.portalView === "preferences") initPreferences(cfg.passToken);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();

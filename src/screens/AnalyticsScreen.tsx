@@ -1,426 +1,1204 @@
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { colors, shared, spacing, type } from "../theme";
-import type { BusinessState, Customer, StampMethod } from "../data";
-import { todayIso } from "../data";
-import { birthdayCustomers, daysBetween, lapsedCustomers } from "../lib/loyalty";
-import { BarChart } from "../components/BarChart";
+import {
+  ApiError,
+  apiClient,
+  type CustomerDetailResponse,
+  type CustomerListItem,
+} from "../lib/api";
+import type {
+  AnalyticsSummary,
+  CampaignRecord,
+  LocationRecord,
+  MerchantSummary,
+} from "../lib/contracts";
+import { BarChart, ChartLegend } from "../components/BarChart";
+import { spacing, type, useTheme } from "../theme";
+
+type SubTab = "overview" | "customers" | "campaigns";
+type RangeKey = "7d" | "30d" | "90d" | "all";
+type CustomerFilter = "all" | "reward-ready" | "lapsed" | "birthdays" | "opted-in";
 
 interface AnalyticsScreenProps {
-  business: BusinessState;
-  customers: Customer[];
-  onClear: () => void;
-  onRestore: () => void;
+  merchant: MerchantSummary;
+  locations: LocationRecord[];
+  activeLocationId: string | null;
 }
 
-const METHOD_COLORS: Record<StampMethod, string> = {
-  NFC: colors.lavender,
-  QR: colors.pink,
-  Staff: colors.peach,
-};
-
 export function AnalyticsScreen({
-  business,
-  customers,
-  onClear,
-  onRestore,
+  merchant,
+  locations,
+  activeLocationId,
 }: AnalyticsScreenProps) {
-  const empty = business.stampsGiven === 0;
-  const today = todayIso();
-  const winback = lapsedCustomers(customers, today);
-  const birthdays = birthdayCustomers(customers, new Date());
+  const { theme } = useTheme();
+  const [subTab, setSubTab] = useState<SubTab>("overview");
+
+  // M19 Overview state
+  const [range, setRange] = useState<RangeKey>("7d");
+  const [locationFilter, setLocationFilter] = useState<string | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [loadingStats, setLoadingStats] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  // M20 Customers state
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<CustomerFilter>("all");
+  const [customers, setCustomers] = useState<CustomerListItem[]>([]);
+  const [loadingCustomers, setLoadingCustomers] = useState(false);
+  const [customersError, setCustomersError] = useState<string | null>(null);
+
+  // M21 Customer Detail modal
+  const [detail, setDetail] = useState<CustomerDetailResponse | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [auditReason, setAuditReason] = useState("");
+  const [managerBusy, setManagerBusy] = useState(false);
+  const [detailFeedback, setDetailFeedback] = useState<string | null>(null);
+
+  // M22 Campaigns state
+  const [campaigns, setCampaigns] = useState<CampaignRecord[]>([]);
+  const [loadingCampaigns, setLoadingCampaigns] = useState(false);
+  const [campaignMsg, setCampaignMsg] = useState(
+    "We miss you! Drop in this week for a bonus stamp on your loyalty card.",
+  );
+  const [sendingCampaign, setSendingCampaign] = useState(false);
+  const [campaignReceipt, setCampaignReceipt] = useState<string | null>(null);
+
+  const canManagePasses =
+    merchant.role === "owner" ||
+    merchant.role === "admin" ||
+    merchant.role === "manager";
+
+  const loadAnalytics = useCallback(async () => {
+    setLoadingStats(true);
+    setStatsError(null);
+    try {
+      const res = await apiClient.getAnalytics(
+        merchant.businessId,
+        range,
+        locationFilter,
+      );
+      setAnalytics(res);
+    } catch (err) {
+      setStatsError(
+        err instanceof ApiError ? err.message : "Could not load analytics.",
+      );
+    } finally {
+      setLoadingStats(false);
+    }
+  }, [merchant.businessId, range, locationFilter]);
+
+  const loadCustomers = useCallback(async () => {
+    setLoadingCustomers(true);
+    setCustomersError(null);
+    try {
+      const res = await apiClient.listCustomers(
+        merchant.businessId,
+        query,
+        filter,
+      );
+      setCustomers(res.customers ?? []);
+    } catch (err) {
+      setCustomersError(
+        err instanceof ApiError ? err.message : "Could not load customers.",
+      );
+    } finally {
+      setLoadingCustomers(false);
+    }
+  }, [merchant.businessId, query, filter]);
+
+  const loadCampaigns = useCallback(async () => {
+    setLoadingCampaigns(true);
+    try {
+      const res = await apiClient.listCampaigns(merchant.businessId);
+      setCampaigns(res.campaigns ?? []);
+    } catch {
+      // Handled quietly
+    } finally {
+      setLoadingCampaigns(false);
+    }
+  }, [merchant.businessId]);
+
+  useEffect(() => {
+    if (subTab === "overview") {
+      void loadAnalytics();
+    } else if (subTab === "customers") {
+      void loadCustomers();
+    } else if (subTab === "campaigns") {
+      void loadCampaigns();
+    }
+  }, [subTab, loadAnalytics, loadCustomers, loadCampaigns]);
+
+  async function openCustomerDetail(membershipId: string) {
+    setDetailLoading(true);
+    setDetailFeedback(null);
+    setAuditReason("");
+    try {
+      const res = await apiClient.getCustomerDetail(
+        merchant.businessId,
+        membershipId,
+      );
+      setDetail(res);
+    } catch (err) {
+      setCustomersError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not load customer details.",
+      );
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  async function handleManualStamp() {
+    if (!detail) return;
+    if (auditReason.trim().length < 3) {
+      setDetailFeedback("Enter an audit reason (at least 3 characters).");
+      return;
+    }
+    const locId = activeLocationId ?? locations[0]?.id;
+    if (!locId) {
+      setDetailFeedback("No active location found for manual stamp.");
+      return;
+    }
+    setManagerBusy(true);
+    setDetailFeedback(null);
+    try {
+      await apiClient.issueStamp({
+        businessId: merchant.businessId,
+        membershipId: detail.customer.membershipId,
+        passId: detail.customer.passId,
+        locationId: locId,
+        method: "Staff",
+        count: 1,
+        auditReason: auditReason.trim(),
+      });
+      setAuditReason("");
+      await openCustomerDetail(detail.customer.membershipId);
+      setDetailFeedback("Manual stamp recorded in audit ledger.");
+    } catch (err) {
+      setDetailFeedback(
+        err instanceof ApiError ? err.message : "Could not issue manual stamp.",
+      );
+    } finally {
+      setManagerBusy(false);
+    }
+  }
+
+  async function handleVoidPass() {
+    if (!detail) return;
+    if (auditReason.trim().length < 3) {
+      setDetailFeedback("Enter a reason before voiding this pass.");
+      return;
+    }
+    setManagerBusy(true);
+    setDetailFeedback(null);
+    try {
+      await apiClient.voidPass(detail.customer.membershipId, {
+        businessId: merchant.businessId,
+        reason: auditReason.trim(),
+      });
+      setAuditReason("");
+      await openCustomerDetail(detail.customer.membershipId);
+      setDetailFeedback("Pass voided and logged.");
+    } catch (err) {
+      setDetailFeedback(
+        err instanceof ApiError ? err.message : "Could not void pass.",
+      );
+    } finally {
+      setManagerBusy(false);
+    }
+  }
+
+  async function handleSendWinback() {
+    if (campaignMsg.trim().length < 5) {
+      setCampaignReceipt("Enter a win-back message of at least 5 characters.");
+      return;
+    }
+    setSendingCampaign(true);
+    setCampaignReceipt(null);
+    try {
+      const res = await apiClient.sendWinbackCampaign(merchant.businessId, {
+        message: campaignMsg.trim(),
+      });
+      setCampaignReceipt(
+        `Queued: ${res.queued} | Skipped opt-out: ${res.skippedOptOut} | Rate-limited: ${res.skippedRateLimit} | No channel: ${res.skippedNoChannel}`,
+      );
+      void loadCampaigns();
+    } catch (err) {
+      setCampaignReceipt(
+        err instanceof ApiError
+          ? err.message
+          : "Could not queue win-back campaign.",
+      );
+    } finally {
+      setSendingCampaign(false);
+    }
+  }
+
+  const splitTotal = analytics
+    ? analytics.split.QR + analytics.split.Staff + analytics.split.NFC
+    : 0;
 
   return (
-    <View>
-      <Text style={styles.title}>Analytics</Text>
-      <Text style={styles.sub}>Last 7 days, {business.name}.</Text>
-      <View style={[shared.card, styles.previewNotice]}>
-        <Text style={shared.cardTitle}>Demo data, not live activity</Text>
-        <Text style={shared.cardMuted}>
-          Customers, stamp counts and charts on this screen are sample records.
-          No customer messages or Wallet rewards are sent from Analytics.
-        </Text>
-      </View>
-
-      <View style={[shared.card, styles.hero]}>
-        <Text style={styles.heroLabel}>Stamps given</Text>
-        <Text style={styles.heroNumber}>{business.stampsGiven}</Text>
-        <View style={styles.heroRow}>
-          <View style={styles.heroStat}>
-            <Text style={styles.heroStatLabel}>Customers</Text>
-            <Text style={styles.heroStatValue}>{business.visitors}</Text>
-          </View>
-          <View style={styles.heroStat}>
-            <Text style={styles.heroStatLabel}>Repeat visits</Text>
-            <Text style={styles.heroStatValue}>{business.repeatRate}%</Text>
-          </View>
-        </View>
-      </View>
-
-      <View style={[shared.card, styles.chartCard]}>
-        <View style={shared.rowBetween}>
-          <Text style={shared.cardTitle}>Stamps over time</Text>
-          <Text style={styles.range}>7 days</Text>
-        </View>
-        {empty ? (
-          <View style={styles.empty}>
-            <Text style={shared.cardTitle}>No stamps yet</Text>
-            <Text style={[shared.cardMuted, styles.emptySub]}>
-              Your first stamp will show here. Hand a customer your card and
-              the chart fills in.
-            </Text>
-            <TouchableOpacity
-              accessibilityRole="button"
-              activeOpacity={0.85}
-              onPress={onRestore}
-              style={styles.restoreButton}
-            >
-              <Text style={styles.restoreButtonText}>Restore demo data</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View style={styles.chart}>
-            <BarChart data={business.week} />
-          </View>
-        )}
-      </View>
-
-      <View style={[shared.card, styles.splitCard]}>
-        <Text style={shared.cardTitle}>How stamps were given</Text>
-        {(Object.keys(business.split) as StampMethod[]).map((method) => {
-          const count = business.split[method];
-          const share =
-            business.stampsGiven === 0
-              ? 0
-              : Math.round((count / business.stampsGiven) * 100);
+    <View style={styles.root}>
+      {/* Sub-tab switcher */}
+      <View
+        style={[
+          styles.modeBar,
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.border,
+          },
+        ]}
+      >
+        {(
+          [
+            { key: "overview", label: "Overview" },
+            { key: "customers", label: "Customers" },
+            { key: "campaigns", label: "Campaigns" },
+          ] as const
+        ).map((t) => {
+          const active = subTab === t.key;
           return (
-            <View key={method} style={styles.splitRow}>
-              <View style={[styles.splitDot, { backgroundColor: METHOD_COLORS[method] }]} />
-              <Text style={styles.splitLabel}>
-                {method === "NFC" ? "NFC tap" : method === "QR" ? "QR code" : "Staff"}
+            <TouchableOpacity
+              key={t.key}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              onPress={() => setSubTab(t.key)}
+              style={[
+                styles.modeTab,
+                active && { backgroundColor: theme.colors.lavender },
+              ]}
+            >
+              <Text
+                style={{
+                  color: active ? theme.colors.darkText : theme.colors.muted,
+                  fontSize: 13,
+                  fontWeight: "700",
+                }}
+              >
+                {t.label}
               </Text>
-              <Text style={styles.splitValue}>
-                {count} ({share}%)
-              </Text>
-            </View>
+            </TouchableOpacity>
           );
         })}
       </View>
 
-      <View style={[shared.card, styles.listCard]}>
-        <Text style={shared.cardTitle}>Win-back</Text>
-        <Text style={[shared.cardMuted, styles.listSub]}>
-          Sample customers quiet for 30 days or more. Messaging is not connected.
-        </Text>
-        {winback.length === 0 ? (
-          <Text style={[shared.cardMuted, styles.emptySub]}>
-            No sample customers currently match the 30-day win-back rule.
-          </Text>
-        ) : (
-          winback.map((c) => {
-            const quietDays = daysBetween(c.lastVisit, today);
-            return (
-              <View key={c.id} style={styles.listRow}>
-                <View style={styles.listIcon}>
-                  <Ionicons name="person-outline" size={18} color={colors.text} />
-                </View>
-                <View style={styles.listText}>
-                  <Text style={styles.listName}>{c.name}</Text>
-                  <Text style={styles.listTime}>
-                    {c.visits} visits, quiet for {quietDays} days
+      {/* M19: OVERVIEW */}
+      {subTab === "overview" ? (
+        <View style={{ gap: 12 }}>
+          {/* Range selector */}
+          <View style={styles.chipRow}>
+            {(["7d", "30d", "90d", "all"] as const).map((r) => {
+              const active = range === r;
+              return (
+                <TouchableOpacity
+                  key={r}
+                  onPress={() => setRange(r)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active
+                        ? theme.colors.lavender
+                        : theme.colors.surface,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: active ? theme.colors.darkText : theme.colors.text,
+                      fontSize: 13,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {r === "all" ? "All Time" : r.toUpperCase()}
                   </Text>
-                </View>
-                <Text style={styles.previewOnly}>Preview only</Text>
-              </View>
-            );
-          })
-        )}
-      </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
 
-      <View style={[shared.card, styles.listCard]}>
-        <Text style={shared.cardTitle}>Birthdays this month</Text>
-        <Text style={[shared.cardMuted, styles.listSub]}>
-          Sample birthdays only. No birthday reward is issued from this screen.
-        </Text>
-        {birthdays.length === 0 ? (
-          <Text style={[shared.cardMuted, styles.emptySub]}>
-            No birthdays this month. New birthdays will list here.
-          </Text>
-        ) : (
-          birthdays.map((c) => {
-            const isToday =
-              c.birthdayDay === new Date().getDate();
-            return (
-              <View key={c.id} style={styles.listRow}>
-                <View style={styles.listIcon}>
-                  <Ionicons name="gift-outline" size={18} color={colors.text} />
-                </View>
-                <View style={styles.listText}>
-                  <Text style={styles.listName}>{c.name}</Text>
-                  <Text style={styles.listTime}>
-                    {isToday
-                      ? "Birthday today"
-                      : `Birthday on day ${c.birthdayDay} of this month`}
-                  </Text>
-                </View>
-                <View style={styles.birthdayPill}>
-                  <Text style={styles.birthdayPillText}>
-                    {isToday ? "Today" : `Day ${c.birthdayDay}`}
-                  </Text>
-                </View>
-              </View>
-            );
-          })
-        )}
-      </View>
-
-      <View style={[shared.card, styles.recentCard]}>
-        <Text style={shared.cardTitle}>Recent stamps</Text>
-        {business.recent.length === 0 ? (
-          <Text style={[shared.cardMuted, styles.emptySub]}>
-            No recent stamps. New stamps will list here with the method and
-            time.
-          </Text>
-        ) : (
-          business.recent.map((s) => (
-            <View key={s.id} style={styles.recentRow}>
-              <View style={styles.recentIcon}>
-                <Ionicons name="person-outline" size={18} color={colors.text} />
-              </View>
-              <View style={styles.recentText}>
-                <Text style={styles.recentName}>{s.customer}</Text>
-                <Text style={styles.recentTime}>
-                  {s.time} by {s.method === "NFC" ? "NFC tap" : s.method === "QR" ? "QR code" : "staff"}
+          {/* Location filter */}
+          {locations.length > 1 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              <TouchableOpacity
+                onPress={() => setLocationFilter(null)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor:
+                      locationFilter === null
+                        ? theme.colors.lavender
+                        : theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color:
+                      locationFilter === null
+                        ? theme.colors.darkText
+                        : theme.colors.text,
+                    fontSize: 12,
+                    fontWeight: "600",
+                  }}
+                >
+                  All Locations
                 </Text>
-              </View>
-              <Ionicons name="checkmark-circle" size={20} color={colors.green} />
-            </View>
-          ))
-        )}
-      </View>
+              </TouchableOpacity>
+              {locations.map((loc) => {
+                const selected = locationFilter === loc.id;
+                return (
+                  <TouchableOpacity
+                    key={loc.id}
+                    onPress={() => setLocationFilter(loc.id)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: selected
+                          ? theme.colors.lavender
+                          : theme.colors.surface,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: selected
+                          ? theme.colors.darkText
+                          : theme.colors.text,
+                        fontSize: 12,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {loc.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ) : null}
 
-      {!empty && (
-        <TouchableOpacity
-          accessibilityRole="button"
-          activeOpacity={0.85}
-          onPress={onClear}
-          style={styles.clearButton}
-        >
-          <Text style={styles.clearButtonText}>Clear demo data</Text>
-        </TouchableOpacity>
-      )}
+          {loadingStats ? (
+            <ActivityIndicator
+              size="large"
+              color={theme.colors.lavender}
+              style={{ marginVertical: 24 }}
+            />
+          ) : statsError ? (
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.red,
+                },
+              ]}
+            >
+              <Text style={{ color: theme.colors.red, ...type.body }}>
+                {statsError}
+              </Text>
+            </View>
+          ) : analytics ? (
+            <>
+              {analytics.stampsGiven === 0 && analytics.activePasses === 0 ? (
+                <View
+                  style={[
+                    styles.card,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[styles.sectionTitle, { color: theme.colors.text }]}
+                  >
+                    No activity recorded yet
+                  </Text>
+                  <Text style={{ color: theme.colors.muted, ...type.body }}>
+                    Share your pass link or scan your first customer pass at the
+                    counter to see real-time loyalty metrics here.
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* KPI Grid */}
+              <View style={styles.kpiGrid}>
+                {[
+                  { label: "STAMPS GIVEN", value: String(analytics.stampsGiven) },
+                  { label: "ACTIVE PASSES", value: String(analytics.activePasses) },
+                  {
+                    label: "UNIQUE VISITORS",
+                    value: String(analytics.uniqueVisitors),
+                  },
+                  { label: "REPEAT RATE", value: `${analytics.repeatRate}%` },
+                  {
+                    label: "REDEMPTIONS",
+                    value: String(analytics.redemptionCount),
+                  },
+                  {
+                    label: "REDEEM RATE",
+                    value: `${analytics.redemptionRate}%`,
+                  },
+                ].map((kpi) => (
+                  <View
+                    key={kpi.label}
+                    style={[
+                      styles.kpiCard,
+                      {
+                        backgroundColor: theme.colors.surface,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.label, { color: theme.colors.muted }]}>
+                      {kpi.label}
+                    </Text>
+                    <Text style={[styles.kpiNum, { color: theme.colors.text }]}>
+                      {kpi.value}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              {/* BarChart */}
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                  Stamp Volume
+                </Text>
+                <BarChart
+                  data={
+                    analytics.series.length > 0
+                      ? analytics.series
+                      : [{ label: "-", stamps: 0 }]
+                  }
+                />
+                <ChartLegend />
+              </View>
+
+              {/* Method Split */}
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                  Method Split
+                </Text>
+                {(["QR", "Staff", "NFC"] as const).map((m) => {
+                  const count = analytics.split[m] ?? 0;
+                  const pct =
+                    splitTotal > 0 ? Math.round((count / splitTotal) * 100) : 0;
+                  return (
+                    <View key={m} style={styles.splitRow}>
+                      <Text
+                        style={{
+                          color: theme.colors.text,
+                          fontWeight: "600",
+                          width: 56,
+                        }}
+                      >
+                        {m}
+                      </Text>
+                      <View
+                        style={[
+                          styles.splitTrack,
+                          { backgroundColor: theme.colors.surface2 },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.splitFill,
+                            {
+                              width: `${pct}%`,
+                              backgroundColor: theme.colors.lavenderDeep,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text
+                        style={[styles.splitVal, { color: theme.colors.muted }]}
+                      >
+                        {count} ({pct}%)
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+
+              {/* Recent Activity */}
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                  Recent Activity
+                </Text>
+                {analytics.recent.length === 0 ? (
+                  <Text style={{ color: theme.colors.muted, ...type.body }}>
+                    No recent counter events in this range.
+                  </Text>
+                ) : (
+                  analytics.recent.map((ev) => (
+                    <TouchableOpacity
+                      key={ev.id}
+                      onPress={() => void openCustomerDetail(ev.membershipId)}
+                      style={[
+                        styles.recentRow,
+                        { borderBottomColor: theme.colors.border },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{
+                            color: theme.colors.text,
+                            ...type.bodyStrong,
+                          }}
+                        >
+                          {ev.customerName} ({ev.kind === "redeem" ? "Redeemed" : "+1 Stamp"})
+                        </Text>
+                        <Text
+                          style={{ color: theme.colors.muted, ...type.caption }}
+                        >
+                          {ev.method} by {ev.staffName} -{" "}
+                          {new Date(ev.createdAt).toLocaleString()}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={18}
+                        color={theme.colors.faint}
+                      />
+                    </TouchableOpacity>
+                  ))
+                )}
+              </View>
+            </>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* M20: CUSTOMERS DIRECTORY */}
+      {subTab === "customers" ? (
+        <View style={{ gap: 12 }}>
+          <View style={styles.searchRow}>
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search by name or pass ID"
+              placeholderTextColor={theme.colors.faint}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+            <TouchableOpacity
+              onPress={() => void loadCustomers()}
+              style={[
+                styles.searchBtn,
+                { backgroundColor: theme.colors.lavender },
+              ]}
+            >
+              <Ionicons name="search" size={20} color={theme.colors.darkText} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {(
+              [
+                { key: "all", label: "All" },
+                { key: "reward-ready", label: "Reward Ready" },
+                { key: "lapsed", label: "Lapsed" },
+                { key: "birthdays", label: "Birthdays" },
+                { key: "opted-in", label: "Opted-In" },
+              ] as const
+            ).map((f) => {
+              const active = filter === f.key;
+              return (
+                <TouchableOpacity
+                  key={f.key}
+                  onPress={() => setFilter(f.key)}
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: active
+                        ? theme.colors.lavender
+                        : theme.colors.surface,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: active ? theme.colors.darkText : theme.colors.text,
+                      fontSize: 12,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {f.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {loadingCustomers ? (
+            <ActivityIndicator
+              size="large"
+              color={theme.colors.lavender}
+              style={{ marginVertical: 20 }}
+            />
+          ) : customersError ? (
+            <Text style={{ color: theme.colors.red }}>{customersError}</Text>
+          ) : customers.length === 0 ? (
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Text style={{ color: theme.colors.muted, ...type.body }}>
+                No customers match this filter.
+              </Text>
+            </View>
+          ) : (
+            customers.map((c) => (
+              <TouchableOpacity
+                key={c.membershipId}
+                onPress={() => void openCustomerDetail(c.membershipId)}
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{ color: theme.colors.text, ...type.bodyStrong }}
+                    >
+                      {c.customerName || "Anonymous Pass Holder"}
+                    </Text>
+                    <Text style={{ color: theme.colors.muted, ...type.caption }}>
+                      {c.stamps} / {c.target} stamps - {c.totalVisits} visits -{" "}
+                      {c.marketingOptIn ? "Opted in" : "No marketing"}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.statePill,
+                      { backgroundColor: theme.colors.surface2 },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color:
+                          c.state === "reward-earned"
+                            ? theme.colors.green
+                            : theme.colors.muted,
+                        fontSize: 11,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {c.state.toUpperCase()}
+                    </Text>
+                  </View>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
+        </View>
+      ) : null}
+
+      {/* M22: CAMPAIGNS */}
+      {subTab === "campaigns" ? (
+        <View style={{ gap: 12 }}>
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              WIN-BACK CAMPAIGN (OPTED-IN CUSTOMERS ONLY)
+            </Text>
+            <Text style={{ color: theme.colors.muted, ...type.caption }}>
+              Messages are only queued for customers who explicitly opted in and
+              have an active Wallet push or email channel.
+            </Text>
+            <TextInput
+              value={campaignMsg}
+              onChangeText={setCampaignMsg}
+              multiline
+              placeholder="Write your win-back offer..."
+              placeholderTextColor={theme.colors.faint}
+              style={[
+                styles.input,
+                {
+                  minHeight: 84,
+                  textAlignVertical: "top",
+                  paddingTop: 12,
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+            {campaignReceipt ? (
+              <Text
+                style={{
+                  color: theme.colors.lavenderDeep,
+                  ...type.caption,
+                  fontWeight: "600",
+                }}
+              >
+                {campaignReceipt}
+              </Text>
+            ) : null}
+            <TouchableOpacity
+              accessibilityRole="button"
+              disabled={sendingCampaign || !canManagePasses}
+              onPress={() => void handleSendWinback()}
+              style={[
+                styles.primaryBtn,
+                {
+                  backgroundColor: canManagePasses
+                    ? theme.colors.lavender
+                    : theme.colors.surface2,
+                },
+              ]}
+            >
+              {sendingCampaign ? (
+                <ActivityIndicator color={theme.colors.darkText} />
+              ) : (
+                <Text
+                  style={{
+                    color: canManagePasses
+                      ? theme.colors.darkText
+                      : theme.colors.faint,
+                    fontWeight: "700",
+                    fontSize: 14,
+                  }}
+                >
+                  Queue Win-Back Campaign
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+              Delivery Receipts
+            </Text>
+            {loadingCampaigns ? (
+              <ActivityIndicator color={theme.colors.lavender} />
+            ) : campaigns.length === 0 ? (
+              <Text style={{ color: theme.colors.muted, ...type.body }}>
+                No campaigns queued yet.
+              </Text>
+            ) : (
+              campaigns.map((camp) => (
+                <View
+                  key={camp.id}
+                  style={[
+                    styles.recentRow,
+                    { borderBottomColor: theme.colors.border },
+                  ]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{ color: theme.colors.text, ...type.bodyStrong }}
+                    >
+                      {camp.kind.toUpperCase()}: {camp.message}
+                    </Text>
+                    <Text style={{ color: theme.colors.muted, ...type.caption }}>
+                      Queued: {camp.queued} | Opt-out: {camp.skippedOptOut} |
+                      Rate-limited: {camp.skippedRateLimit} | No channel:{" "}
+                      {camp.skippedNoChannel}
+                    </Text>
+                  </View>
+                </View>
+              ))
+            )}
+          </View>
+        </View>
+      ) : null}
+
+      {/* M21: CUSTOMER PASS DETAIL MODAL */}
+      <Modal
+        visible={detail !== null || detailLoading}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setDetail(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <View style={styles.rowBetween}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Customer Pass Detail
+              </Text>
+              <TouchableOpacity
+                onPress={() => setDetail(null)}
+                style={styles.closeIcon}
+              >
+                <Ionicons name="close" size={22} color={theme.colors.text} />
+              </TouchableOpacity>
+            </View>
+
+            {detailLoading ? (
+              <ActivityIndicator
+                size="large"
+                color={theme.colors.lavender}
+                style={{ marginVertical: 28 }}
+              />
+            ) : detail ? (
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ gap: 12, paddingBottom: 24 }}
+              >
+                <View
+                  style={[
+                    styles.detailSummary,
+                    {
+                      backgroundColor: theme.colors.surface2,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{ color: theme.colors.text, ...type.section }}
+                  >
+                    {detail.customer.customerName || "Anonymous Pass Holder"}
+                  </Text>
+                  <Text style={{ color: theme.colors.muted, ...type.caption }}>
+                    Pass ID: {detail.customer.passId} - Balance:{" "}
+                    {detail.customer.stamps} / {detail.customer.target} (
+                    {detail.customer.state})
+                  </Text>
+                </View>
+
+                {canManagePasses ? (
+                  <View style={{ gap: 8 }}>
+                    <Text style={[styles.label, { color: theme.colors.muted }]}>
+                      MANAGER ACTIONS (AUDIT LOGGED)
+                    </Text>
+                    <TextInput
+                      value={auditReason}
+                      onChangeText={setAuditReason}
+                      placeholder="Required audit reason (e.g. Missed scan at counter)"
+                      placeholderTextColor={theme.colors.faint}
+                      style={[
+                        styles.input,
+                        {
+                          backgroundColor: theme.colors.surface2,
+                          borderColor: theme.colors.border,
+                          color: theme.colors.text,
+                        },
+                      ]}
+                    />
+                    <View style={styles.rowGap}>
+                      <TouchableOpacity
+                        disabled={managerBusy}
+                        onPress={() => void handleManualStamp()}
+                        style={[
+                          styles.primaryBtn,
+                          { backgroundColor: theme.colors.lavender, flex: 1 },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: theme.colors.darkText,
+                            fontWeight: "700",
+                          }}
+                        >
+                          +1 Manual Stamp
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        disabled={managerBusy}
+                        onPress={() => void handleVoidPass()}
+                        style={[
+                          styles.primaryBtn,
+                          { backgroundColor: theme.colors.red, flex: 1 },
+                        ]}
+                      >
+                        <Text style={{ color: "#FFFFFF", fontWeight: "700" }}>
+                          Void Pass
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    {detailFeedback ? (
+                      <Text
+                        style={{
+                          color: theme.colors.lavenderDeep,
+                          ...type.caption,
+                        }}
+                      >
+                        {detailFeedback}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                <Text style={[styles.label, { color: theme.colors.muted }]}>
+                  EVENT LEDGER
+                </Text>
+                {detail.events.length === 0 ? (
+                  <Text style={{ color: theme.colors.muted, ...type.body }}>
+                    No events recorded on this pass yet.
+                  </Text>
+                ) : (
+                  detail.events.map((ev) => (
+                    <View
+                      key={ev.id}
+                      style={[
+                        styles.recentRow,
+                        { borderBottomColor: theme.colors.border },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{
+                            color: theme.colors.text,
+                            ...type.bodyStrong,
+                          }}
+                        >
+                          {ev.kind.toUpperCase()} ({ev.delta >= 0 ? `+${ev.delta}` : ev.delta}) - {ev.method}
+                        </Text>
+                        <Text
+                          style={{ color: theme.colors.muted, ...type.caption }}
+                        >
+                          {ev.staffName}
+                          {ev.reason ? ` - Reason: ${ev.reason}` : ""} -{" "}
+                          {new Date(ev.createdAt).toLocaleString()}
+                        </Text>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  birthdayPill: {
-    backgroundColor: colors.surface2,
-    borderRadius: spacing.radiusPill,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  card: {
+    borderRadius: spacing.radiusCard,
+    borderWidth: 1,
+    gap: 10,
+    padding: spacing.card,
   },
-  birthdayPillText: {
-    color: colors.text,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  chart: {
-    marginTop: 16,
-  },
-  chartCard: {
-    marginTop: spacing.gap,
-  },
-  clearButton: {
-    alignItems: "center",
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
+  chip: {
     borderRadius: spacing.radiusPill,
     borderWidth: 1,
     justifyContent: "center",
-    marginTop: spacing.gap,
-    minHeight: spacing.touchMin,
+    minHeight: 38,
+    paddingHorizontal: 14,
   },
-  clearButtonText: {
-    color: colors.muted,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  empty: {
-    alignItems: "flex-start",
-    gap: 6,
-    paddingVertical: 20,
-  },
-  emptySub: {
-    marginTop: 4,
-  },
-  hero: {
-    backgroundColor: colors.surface2,
-    marginTop: 18,
-  },
-  heroLabel: {
-    color: colors.muted,
-    ...type.label,
-  },
-  heroNumber: {
-    color: colors.text,
-    marginTop: 6,
-    ...type.hero,
-  },
-  heroRow: {
+  chipRow: {
     flexDirection: "row",
-    gap: 12,
-    marginTop: 18,
-  },
-  heroStat: {
-    backgroundColor: colors.surface,
-    borderRadius: spacing.radiusInner,
-    flex: 1,
-    flexShrink: 1,
-    minWidth: 0,
-    padding: 12,
-  },
-  heroStatLabel: {
-    color: colors.muted,
-    ...type.caption,
-  },
-  heroStatValue: {
-    color: colors.text,
-    fontSize: 20,
-    fontWeight: "700",
-    marginTop: 4,
-  },
-  listCard: {
-    gap: 4,
-    marginTop: spacing.gap,
-  },
-  listIcon: {
-    alignItems: "center",
-    backgroundColor: colors.surface2,
-    borderRadius: 999,
-    height: 40,
-    justifyContent: "center",
-    width: 40,
-  },
-  listName: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  listRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 12,
-    minHeight: spacing.touchMin,
-    paddingVertical: 8,
-  },
-  listSub: {
-    marginTop: 4,
-  },
-  listText: {
-    flex: 1,
-    gap: 2,
-  },
-  listTime: {
-    color: colors.muted,
-    ...type.caption,
-  },
-  previewNotice: {
-    marginTop: spacing.gap,
+    flexWrap: "wrap",
     gap: 8,
   },
-  previewOnly: {
-    color: colors.muted,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  range: {
-    backgroundColor: colors.surface2,
-    borderRadius: spacing.radiusPill,
-    color: colors.muted,
-    overflow: "hidden",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    ...type.caption,
-  },
-  recentCard: {
-    gap: 4,
-    marginTop: spacing.gap,
-  },
-  recentIcon: {
+  closeIcon: {
     alignItems: "center",
-    backgroundColor: colors.surface2,
-    borderRadius: 999,
-    height: 40,
+    height: spacing.touchMin,
     justifyContent: "center",
-    width: 40,
+    width: spacing.touchMin,
   },
-  recentName: {
-    color: colors.text,
+  detailSummary: {
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
+    gap: 4,
+    padding: 14,
+  },
+  input: {
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
+    flex: 1,
     fontSize: 15,
-    fontWeight: "600",
+    minHeight: 48,
+    paddingHorizontal: 14,
+  },
+  kpiCard: {
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
+    flexBasis: "47%",
+    flexGrow: 1,
+    gap: 4,
+    padding: 14,
+  },
+  kpiGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  kpiNum: {
+    fontSize: 28,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  label: {
+    ...type.label,
+  },
+  modalBackdrop: {
+    backgroundColor: "rgba(0,0,0,0.65)",
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  modeBar: {
+    borderRadius: spacing.radiusPill,
+    borderWidth: 1,
+    flexDirection: "row",
+    padding: 4,
+  },
+  modeTab: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    flex: 1,
+    justifyContent: "center",
+    minHeight: spacing.touchMin,
+  },
+  primaryBtn: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: 16,
   },
   recentRow: {
     alignItems: "center",
+    borderBottomWidth: 1,
     flexDirection: "row",
-    gap: 12,
     paddingVertical: 10,
   },
-  recentText: {
-    flex: 1,
-    gap: 2,
+  root: {
+    gap: 14,
   },
-  recentTime: {
-    color: colors.muted,
-    ...type.caption,
-  },
-  restoreButton: {
+  rowBetween: {
     alignItems: "center",
-    backgroundColor: colors.lavender,
-    borderRadius: spacing.radiusPill,
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  rowGap: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  searchBtn: {
+    alignItems: "center",
+    borderRadius: spacing.radiusInner,
+    height: 48,
     justifyContent: "center",
-    marginTop: 12,
-    minHeight: spacing.touchMin,
-    paddingHorizontal: 20,
+    width: 48,
   },
-  restoreButtonText: {
-    color: colors.darkText,
-    fontSize: 14,
-    fontWeight: "700",
+  searchRow: {
+    flexDirection: "row",
+    gap: 8,
   },
-  splitCard: {
-    gap: 4,
-    marginTop: spacing.gap,
+  sectionTitle: {
+    ...type.section,
   },
-  splitDot: {
+  sheet: {
+    borderTopLeftRadius: spacing.radiusCard,
+    borderTopRightRadius: spacing.radiusCard,
+    borderWidth: 1,
+    maxHeight: "82%",
+    padding: spacing.screen,
+  },
+  splitFill: {
     borderRadius: 999,
-    height: 10,
-    width: 10,
-  },
-  splitLabel: {
-    color: colors.text,
-    flex: 1,
-    fontSize: 15,
-    fontWeight: "500",
+    height: "100%",
   },
   splitRow: {
     alignItems: "center",
     flexDirection: "row",
     gap: 10,
-    paddingVertical: 10,
   },
-  splitValue: {
-    color: colors.muted,
-    fontSize: 14,
-    fontWeight: "600",
+  splitTrack: {
+    borderRadius: 999,
+    flex: 1,
+    height: 10,
+    overflow: "hidden",
   },
-  sub: {
-    color: colors.muted,
-    marginTop: 6,
-    ...type.body,
+  splitVal: {
+    fontVariant: ["tabular-nums"],
+    minWidth: 70,
+    textAlign: "right",
+    ...type.caption,
   },
-  title: {
-    color: colors.text,
-    ...type.title,
+  statePill: {
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
 });

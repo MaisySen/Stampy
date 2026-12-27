@@ -21,6 +21,10 @@ const files = [
   "src/lib/device.ts",
   "src/lib/pass.ts",
   "src/lib/passInstall.ts",
+  "src/lib/contracts.ts",
+  "src/lib/qr.ts",
+  "src/lib/auth.ts",
+  "src/lib/api.ts",
   "src/data.ts",
   "tests/stamps.test.ts",
   "tests/fraud.test.ts",
@@ -35,6 +39,7 @@ const files = [
   "tests/pass.test.ts",
   "tests/passState.test.ts",
   "tests/passInstall.test.ts",
+  "tests/mobile-app.test.ts",
   "tests/node.d.ts",
 ];
 
@@ -58,6 +63,7 @@ run(
     "nodenext",
     "--target",
     "es2020",
+    "--resolveJsonModule",
     "--strict",
     "--skipLibCheck",
   ].join(" "),

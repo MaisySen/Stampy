@@ -1,6 +1,6 @@
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { colors, shared, spacing, type } from "../theme";
+import { spacing, type, useTheme } from "../theme";
 
 export type LegalPage = "privacy" | "terms" | "support";
 
@@ -10,8 +10,8 @@ interface LegalScreenProps {
 }
 
 const TITLES: Record<LegalPage, string> = {
-  privacy: "Privacy policy",
-  terms: "Terms of use",
+  privacy: "Privacy Policy",
+  terms: "Terms of Use",
   support: "Support",
 };
 
@@ -19,97 +19,127 @@ const SECTIONS: Record<LegalPage, Array<{ title: string; body: string }>> = {
   privacy: [
     {
       title: "What Stampies collects",
-      body: "As little as possible. A card holds the business name, the reward, and the stamp count. A dashboard holds stamp counts and visit counts. No login is needed, and no account is created.",
+      body: "For merchants, Stampies stores your account name, email, business profile, staff roles, and loyalty ledger events. For customers, passes store only the business reward state, optional display name, optional birthday month/day, and explicit marketing opt-in preferences.",
     },
     {
-      title: "Location",
-      body: "A Wallet card only knows where the business is. The phone works out when the customer is nearby, on the device. Stampies does not track a customer live.",
+      title: "Location and geofencing",
+      body: "Apple Wallet and Google Wallet use store coordinates on the device to show nearby pass alerts. Stampies never tracks a customer's live GPS location.",
     },
     {
-      title: "Data on the device",
-      body: "For now, data is stored on the device. A business can clear its demo data from the Analytics screen.",
+      title: "Account export and deletion",
+      body: "Merchants can export their account data or permanently delete their account directly in Settings at any time. Customers can update or delete their preferences from their pass card.",
     },
     {
-      title: "Ads",
-      body: "No ads are shown in Stampies.",
+      title: "No third-party ads",
+      body: "Stampies does not sell personal data and shows no third-party advertisements.",
     },
   ],
   terms: [
     {
-      title: "What Stampies is",
-      body: "A digital loyalty card for small businesses. Add a card to Wallet, earn stamps at the counter, and redeem a reward when the card is full.",
+      title: "What Stampies provides",
+      body: "Stampies provides digital loyalty cards for Apple Wallet, Google Wallet, and mobile web, together with merchant counter scanning, analytics, and team management.",
     },
     {
-      title: "Rules for customers",
-      body: "One stamp per visit, one visit per day per business. Stamps cannot be sold or transferred. A reward is claimed at the counter.",
+      title: "Merchant responsibilities",
+      body: "Merchants set their own rewards, stamp targets, expiry policies, and store links. Merchants must honour published rewards and only send marketing messages to customers who have opted in.",
     },
     {
-      title: "Rules for businesses",
-      body: "A business sets its own reward, stamp target, and links. A business must not mislead customers about a reward, or add stamps for visits that did not happen.",
+      title: "Fraud controls and audit log",
+      body: "Counter stamps enforce configured cooldowns, daily limits, idempotency keys, and immutable audit logs for manual adjustments and voids.",
     },
     {
-      title: "Fraud controls",
-      body: "Staff stamps need a 4 digit staff code. A stamp is blocked during the 60 second cooldown, and after one stamp per day.",
+      title: "Subscriptions",
+      body: "New businesses start with a 30-day free trial. Paid merchant billing is managed via the Stampies web dashboard at stampies.fintex.au/app.",
     },
   ],
   support: [
     {
-      title: "Contact",
-      body: "Email contact@fintex.au. Include the business name, the phone model, and what happened.",
+      title: "Contact support",
+      body: "Email contact@fintex.au with your business name, device model, and a brief description of the issue.",
     },
     {
-      title: "Stamp did not land",
-      body: "One stamp per day per business, and 60 seconds between stamps. Wait, then try again. For a staff stamp, staff must enter the correct 4 digit staff code.",
+      title: "Stamp blocked or delayed",
+      body: "Check your program cooldown and daily limit rules under Pass. If the device was offline, open the Offline Queue drawer on the Scan tab to sync pending stamps.",
     },
     {
-      title: "Reward is not ready",
-      body: "The card needs 9 stamps by default. The count shows on the Wallet card. A business can change the target when it builds its pass.",
+      title: "Wallet pass updates",
+      body: "Apple Wallet and Google Wallet passes update automatically after each server-confirmed stamp or redemption.",
     },
     {
-      title: "Birthday treat did not arrive",
-      body: "The treat lands on the birthday itself. It needs a birthday on the card.",
+      title: "Security notice",
+      body: "Stampies support will never ask for your account password or staff PIN by email.",
     },
   ],
 };
 
 export function LegalScreen({ page, onClose }: LegalScreenProps) {
+  const { theme } = useTheme();
+
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
       <View style={styles.header}>
         <TouchableOpacity
           accessibilityLabel="Back"
           accessibilityRole="button"
           activeOpacity={0.85}
           onPress={onClose}
-          style={styles.backButton}
+          style={[
+            styles.backButton,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+            },
+          ]}
         >
-          <Ionicons name="chevron-back" size={22} color={colors.text} />
+          <Ionicons name="chevron-back" size={22} color={theme.colors.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{TITLES[page]}</Text>
+        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
+          {TITLES[page]}
+        </Text>
         <View style={styles.backButtonSpacer} />
       </View>
       <ScrollView
-        contentContainerStyle={shared.scroll}
+        contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
-        style={shared.screen}
       >
-        <Text style={styles.updated}>Last updated: 2026-11-20.</Text>
+        <Text style={[styles.updated, { color: theme.colors.faint }]}>
+          Last updated: 2026-12-27
+        </Text>
         {SECTIONS[page].map((s) => (
-          <View key={s.title} style={[shared.card, styles.sectionCard]}>
-            <Text style={shared.cardTitle}>{s.title}</Text>
-            <Text style={[shared.cardMuted, styles.sectionBody]}>{s.body}</Text>
+          <View
+            key={s.title}
+            style={[
+              styles.sectionCard,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.cardTitle, { color: theme.colors.text }]}>
+              {s.title}
+            </Text>
+            <Text style={[styles.sectionBody, { color: theme.colors.muted }]}>
+              {s.body}
+            </Text>
           </View>
         ))}
-        <View style={[shared.card, styles.legalCard]}>
-          <Text style={shared.cardTitle}>Fintex Australia Pty Ltd</Text>
-          <Text style={[shared.cardMuted, styles.sectionBody]}>
+        <View
+          style={[
+            styles.sectionCard,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: theme.colors.text }]}>
+            Fintex Australia Pty Ltd
+          </Text>
+          <Text style={[styles.sectionBody, { color: theme.colors.muted }]}>
             Stampies is provided by Fintex Australia Pty Ltd (ABN 60 688 406
             108), New South Wales, Australia. Contact: contact@fintex.au.
             Website: https://fintex.au
-          </Text>
-          <Text style={[shared.cardMuted, styles.sectionBody]}>
-            No login is needed, and no ads are shown. Support never asks for a
-            password or a staff code by email.
           </Text>
         </View>
       </ScrollView>
@@ -120,49 +150,50 @@ export function LegalScreen({ page, onClose }: LegalScreenProps) {
 const styles = StyleSheet.create({
   backButton: {
     alignItems: "center",
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
     borderRadius: 999,
     borderWidth: 1,
-    height: 48,
+    height: spacing.touchMin,
     justifyContent: "center",
-    width: 48,
+    width: spacing.touchMin,
   },
   backButtonSpacer: {
-    height: 48,
-    width: 48,
+    height: spacing.touchMin,
+    width: spacing.touchMin,
+  },
+  cardTitle: {
+    ...type.section,
   },
   header: {
     alignItems: "center",
     flexDirection: "row",
     gap: 12,
     paddingHorizontal: spacing.screen,
-    paddingTop: 8,
+    paddingVertical: 10,
   },
   headerTitle: {
-    color: colors.text,
     flex: 1,
     textAlign: "center",
     ...type.section,
   },
-  legalCard: {
-    gap: 8,
-    marginTop: spacing.gap,
-  },
   root: {
-    backgroundColor: colors.background,
     flex: 1,
-    paddingTop: 56,
+  },
+  scroll: {
+    paddingBottom: 48,
+    paddingHorizontal: spacing.screen,
+    paddingTop: 4,
   },
   sectionBody: {
     marginTop: 6,
+    ...type.body,
   },
   sectionCard: {
-    gap: 4,
+    borderRadius: spacing.radiusCard,
+    borderWidth: 1,
     marginTop: spacing.gap,
+    padding: spacing.card,
   },
   updated: {
-    color: colors.faint,
     ...type.caption,
   },
 });

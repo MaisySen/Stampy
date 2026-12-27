@@ -1,168 +1,592 @@
-import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
-import { colors, gradientHero, shared, spacing, type } from "../theme";
-import type { LegalPage } from "./LegalScreen";
+import { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Share,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { ApiError, apiClient } from "../lib/api";
+import type { MerchantSummary, ProgramRecord } from "../lib/contracts";
+import { QrCode } from "../components/QrCode";
+import { spacing, type, useTheme } from "../theme";
 
 interface ProgramScreenProps {
-  businessName: string;
-  reward: string;
-  birthdayOn: boolean;
-  nearbyOn: boolean;
-  nfcOn: boolean;
-  staffCode: string;
-  onToggleBirthday: (value: boolean) => void;
-  onToggleNearby: (value: boolean) => void;
-  onToggleNfc: (value: boolean) => void;
-  onStaffCodeChange: (value: string) => void;
-  onBuildPass: () => void;
-  onOpenLegal: (page: LegalPage) => void;
-}
-
-interface ToggleRowProps {
-  title: string;
-  sub: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
-}
-
-function ToggleRow({ title, sub, value, onChange }: ToggleRowProps) {
-  return (
-    <View style={styles.toggleRow}>
-      <View style={styles.toggleText}>
-        <Text style={styles.toggleTitle}>{title}</Text>
-        <Text style={styles.toggleSub}>{sub}</Text>
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        trackColor={{ false: colors.surface2, true: colors.lavender }}
-        thumbColor={value ? colors.darkText : colors.muted}
-      />
-    </View>
-  );
+  merchant: MerchantSummary;
+  program: ProgramRecord | null;
+  onProgramUpdated: (program: ProgramRecord) => void;
+  onOpenBuilder: () => void;
+  onOpenTestPass: () => void;
 }
 
 export function ProgramScreen({
-  businessName,
-  reward,
-  birthdayOn,
-  nearbyOn,
-  nfcOn,
-  staffCode,
-  onToggleBirthday,
-  onToggleNearby,
-  onToggleNfc,
-  onStaffCodeChange,
-  onBuildPass,
-  onOpenLegal,
+  merchant,
+  program,
+  onProgramUpdated,
+  onOpenBuilder,
+  onOpenTestPass,
 }: ProgramScreenProps) {
-  return (
-    <View>
-      <Text style={styles.title}>Program</Text>
-      <Text style={styles.sub}>How {businessName} rewards regulars.</Text>
+  const { theme } = useTheme();
 
-      <LinearGradient
-        colors={gradientHero}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.buildCard}
+  // M18 Fraud & Automation rules
+  const [cooldownSeconds, setCooldownSeconds] = useState(
+    program?.cooldownSeconds ?? 60,
+  );
+  const [dailyLimit, setDailyLimit] = useState(program?.dailyLimit ?? 1);
+  const [birthdayEnabled, setBirthdayEnabled] = useState(
+    program?.birthdayEnabled ?? true,
+  );
+  const [birthdayRewardText, setBirthdayRewardText] = useState(
+    program?.birthdayRewardText ?? "Free birthday treat",
+  );
+  const [nearbyEnabled, setNearbyEnabled] = useState(
+    program?.nearbyEnabled ?? true,
+  );
+  const [nearbyText, setNearbyText] = useState(
+    program?.nearbyText ?? "You are nearby - show your card for a stamp!",
+  );
+  const [winbackDays, setWinbackDays] = useState(program?.winbackDays ?? 30);
+
+  const [savingRules, setSavingRules] = useState(false);
+  const [togglingStatus, setTogglingStatus] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!program) return;
+    setCooldownSeconds(program.cooldownSeconds);
+    setDailyLimit(program.dailyLimit);
+    setBirthdayEnabled(program.birthdayEnabled);
+    setBirthdayRewardText(program.birthdayRewardText ?? "");
+    setNearbyEnabled(program.nearbyEnabled);
+    setNearbyText(program.nearbyText ?? "");
+    setWinbackDays(program.winbackDays);
+  }, [program]);
+
+  if (!program) {
+    return (
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.border,
+            gap: 12,
+          },
+        ]}
       >
-        <Text style={styles.buildTitle}>Build your pass</Text>
-        <Text style={styles.buildSub}>
-          Set the name, reward, colour, and links. Preview the pass live,
-          then publish it. Customers add it to Wallet with a scan, no app
-          download.
+        <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+          No Loyalty Program Found
+        </Text>
+        <Text style={[styles.mutedBody, { color: theme.colors.muted }]}>
+          Configure your first loyalty pass to start issuing stamps.
         </Text>
         <TouchableOpacity
           accessibilityRole="button"
-          activeOpacity={0.85}
-          onPress={onBuildPass}
-          style={styles.buildButton}
+          onPress={onOpenBuilder}
+          style={[
+            styles.primaryBtn,
+            { backgroundColor: theme.colors.lavender },
+          ]}
         >
-          <Text style={styles.buildButtonText}>Start building</Text>
+          <Text
+            style={[styles.primaryBtnText, { color: theme.colors.darkText }]}
+          >
+            Open Pass Builder
+          </Text>
         </TouchableOpacity>
-      </LinearGradient>
+      </View>
+    );
+  }
 
-      <View style={[shared.card, styles.rewardCard]}>
-        <Text style={styles.rewardLabel}>Reward rule</Text>
-        <Text style={styles.rewardValue}>{reward}</Text>
-        <Text style={[shared.cardMuted, styles.rewardSub]}>
-          One rule, easy to explain at the counter. Change it in the next
-          version of this screen.
+  async function handleShareLink() {
+    if (!program) return;
+    try {
+      await Share.share({
+        message: `Join ${program.businessName}'s loyalty card and earn ${program.rewardText}: ${program.shareUrl}`,
+        url: program.shareUrl,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  }
+
+  async function handleTogglePublish() {
+    if (!program) return;
+    setFeedback(null);
+    setTogglingStatus(true);
+    try {
+      if (program.status === "published") {
+        const res = await apiClient.updateProgram(
+          merchant.businessId,
+          program.id,
+          { status: "paused" },
+        );
+        onProgramUpdated(res.program);
+        setFeedback({ ok: true, text: "Program paused. Existing passes stay valid." });
+      } else {
+        const res = await apiClient.publishProgram(
+          merchant.businessId,
+          program.id,
+        );
+        onProgramUpdated(res.program);
+        setFeedback({ ok: true, text: "Program published and ready for enrollments." });
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Could not update program status.",
+      });
+    } finally {
+      setTogglingStatus(false);
+    }
+  }
+
+  async function handleSaveRules() {
+    if (!program) return;
+    setFeedback(null);
+    setSavingRules(true);
+    try {
+      const res = await apiClient.updateProgram(
+        merchant.businessId,
+        program.id,
+        {
+          cooldownSeconds,
+          dailyLimit,
+          birthdayEnabled,
+          birthdayRewardText: birthdayRewardText.trim() || null,
+          nearbyEnabled,
+          nearbyText: nearbyText.trim() || null,
+          winbackDays,
+        },
+      );
+      onProgramUpdated(res.program);
+      setFeedback({ ok: true, text: "Fraud and automation rules saved." });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text:
+          err instanceof ApiError ? err.message : "Could not save program rules.",
+      });
+    } finally {
+      setSavingRules(false);
+    }
+  }
+
+  const statusColor =
+    program.status === "published"
+      ? theme.colors.green
+      : program.status === "paused"
+        ? theme.colors.peach
+        : theme.colors.muted;
+
+  return (
+    <View style={styles.root}>
+      {/* M13: Program Hub */}
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.border,
+          },
+        ]}
+      >
+        <View style={styles.rowBetween}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={[styles.kicker, { color: theme.colors.muted }]}>
+              LOYALTY PROGRAM
+            </Text>
+            <Text style={[styles.title, { color: theme.colors.text }]}>
+              {program.businessName}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.statusBadge,
+              { borderColor: statusColor, backgroundColor: `${statusColor}22` },
+            ]}
+          >
+            <Text style={[styles.statusText, { color: statusColor }]}>
+              {program.status.toUpperCase()}
+            </Text>
+          </View>
+        </View>
+
+        <Text style={[styles.rewardLine, { color: theme.colors.lavenderDeep }]}>
+          {program.target} stamps -&gt; {program.rewardText}
         </Text>
+
+        <View style={styles.qrBlock}>
+          <QrCode value={program.shareUrl} size={146} />
+          <Text
+            numberOfLines={1}
+            style={[styles.shareUrl, { color: theme.colors.muted }]}
+          >
+            {program.shareUrl}
+          </Text>
+        </View>
+
+        <View style={styles.actionGrid}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={onOpenBuilder}
+            style={[
+              styles.primaryBtn,
+              { backgroundColor: theme.colors.lavender, flex: 1 },
+            ]}
+          >
+            <Ionicons
+              name="color-palette-outline"
+              size={18}
+              color={theme.colors.darkText}
+            />
+            <Text
+              style={[styles.primaryBtnText, { color: theme.colors.darkText }]}
+            >
+              Edit Pass
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() => void handleShareLink()}
+            style={[
+              styles.secondaryBtn,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+                flex: 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name="share-outline"
+              size={18}
+              color={theme.colors.text}
+            />
+            <Text
+              style={[styles.secondaryBtnText, { color: theme.colors.text }]}
+            >
+              Share Link
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.actionGrid}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={onOpenTestPass}
+            style={[
+              styles.secondaryBtn,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+                flex: 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name="wallet-outline"
+              size={18}
+              color={theme.colors.text}
+            />
+            <Text
+              style={[styles.secondaryBtnText, { color: theme.colors.text }]}
+            >
+              Test Pass
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            accessibilityRole="button"
+            disabled={togglingStatus}
+            onPress={() => void handleTogglePublish()}
+            style={[
+              styles.secondaryBtn,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+                flex: 1,
+              },
+            ]}
+          >
+            {togglingStatus ? (
+              <ActivityIndicator size="small" color={theme.colors.text} />
+            ) : (
+              <>
+                <Ionicons
+                  name={
+                    program.status === "published"
+                      ? "pause-circle-outline"
+                      : "rocket-outline"
+                  }
+                  size={18}
+                  color={theme.colors.text}
+                />
+                <Text
+                  style={[
+                    styles.secondaryBtnText,
+                    { color: theme.colors.text },
+                  ]}
+                >
+                  {program.status === "published" ? "Pause" : "Publish"}
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
-      <View style={[shared.card, styles.settingsCard]}>
-        <ToggleRow
-          title="Birthday reward"
-          sub="A free treat lands on the card on their birthday."
-          value={birthdayOn}
-          onChange={onToggleBirthday}
-        />
-        <View style={styles.divider} />
-        <ToggleRow
-          title="Nearby nudge"
-          sub="One nudge a day, only with a real offer."
-          value={nearbyOn}
-          onChange={onToggleNearby}
-        />
-        <View style={styles.divider} />
-        <ToggleRow
-          title="NFC tap"
-          sub="Tap the counter tag to earn a stamp. Ships in V2."
-          value={nfcOn}
-          onChange={onToggleNfc}
-        />
-      </View>
+      {/* M18: Fraud & Automation Rules */}
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.border,
+          },
+        ]}
+      >
+        <Text style={[styles.kicker, { color: theme.colors.muted }]}>
+          FRAUD & AUTOMATION RULES
+        </Text>
+        <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+          Counter Guardrails & Perks
+        </Text>
 
-      <View style={[shared.card, styles.staffCard]}>
-        <Text style={shared.cardTitle}>Staff code</Text>
-        <Text style={[shared.cardMuted, styles.staffSub]}>
-          Staff use this 4 digit code to add stamps. Change it any time.
-        </Text>
-        <TextInput
-          accessibilityLabel="Staff code"
-          keyboardType="number-pad"
-          maxLength={4}
-          onChangeText={onStaffCodeChange}
-          style={styles.codeInput}
-          value={staffCode}
-        />
-      </View>
+        {/* Cooldown */}
+        <View style={styles.stepperRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.ruleLabel, { color: theme.colors.text }]}>
+              Stamp Cooldown
+            </Text>
+            <Text style={[styles.ruleSub, { color: theme.colors.muted }]}>
+              Minimum seconds between stamps on the same pass
+            </Text>
+          </View>
+          <View style={styles.stepper}>
+            <TouchableOpacity
+              onPress={() => setCooldownSeconds((v) => Math.max(0, v - 15))}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons name="remove" size={18} color={theme.colors.text} />
+            </TouchableOpacity>
+            <Text style={[styles.stepVal, { color: theme.colors.text }]}>
+              {cooldownSeconds}s
+            </Text>
+            <TouchableOpacity
+              onPress={() => setCooldownSeconds((v) => Math.min(300, v + 15))}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons name="add" size={18} color={theme.colors.text} />
+            </TouchableOpacity>
+          </View>
+        </View>
 
-      <View style={[shared.card, styles.aboutCard]}>
-        <Text style={shared.cardTitle}>About Stampies</Text>
-        <Text style={styles.aboutText}>
-          Stampies is provided by Fintex Australia Pty Ltd (ABN 60 688 406
-          108), New South Wales, Australia. Contact: contact@fintex.au.
-        </Text>
-        <Text style={styles.aboutText}>
-          Version 1.0.0 (1). Data is stored on this device for now. Server
-          sync ships with the Wallet pass work.
-        </Text>
+        {/* Daily Cap */}
+        <View style={styles.stepperRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.ruleLabel, { color: theme.colors.text }]}>
+              Daily Stamp Cap
+            </Text>
+            <Text style={[styles.ruleSub, { color: theme.colors.muted }]}>
+              Max stamps per customer per calendar day
+            </Text>
+          </View>
+          <View style={styles.stepper}>
+            <TouchableOpacity
+              onPress={() => setDailyLimit((v) => Math.max(1, v - 1))}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons name="remove" size={18} color={theme.colors.text} />
+            </TouchableOpacity>
+            <Text style={[styles.stepVal, { color: theme.colors.text }]}>
+              {dailyLimit}/d
+            </Text>
+            <TouchableOpacity
+              onPress={() => setDailyLimit((v) => Math.min(10, v + 1))}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons name="add" size={18} color={theme.colors.text} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Win-back inactivity threshold */}
+        <View style={styles.stepperRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.ruleLabel, { color: theme.colors.text }]}>
+              Win-Back Window
+            </Text>
+            <Text style={[styles.ruleSub, { color: theme.colors.muted }]}>
+              Days quiet before customer appears in Lapsed list
+            </Text>
+          </View>
+          <View style={styles.stepper}>
+            <TouchableOpacity
+              onPress={() => setWinbackDays((v) => Math.max(7, v - 7))}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons name="remove" size={18} color={theme.colors.text} />
+            </TouchableOpacity>
+            <Text style={[styles.stepVal, { color: theme.colors.text }]}>
+              {winbackDays}d
+            </Text>
+            <TouchableOpacity
+              onPress={() => setWinbackDays((v) => Math.min(90, v + 7))}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons name="add" size={18} color={theme.colors.text} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Birthday Treat */}
+        <View style={styles.toggleRow}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={[styles.ruleLabel, { color: theme.colors.text }]}>
+              Birthday Treat
+            </Text>
+            <Text style={[styles.ruleSub, { color: theme.colors.muted }]}>
+              Highlight eligible customers on their birthday at the counter
+            </Text>
+          </View>
+          <Switch
+            value={birthdayEnabled}
+            onValueChange={setBirthdayEnabled}
+            trackColor={{
+              false: theme.colors.surface2,
+              true: theme.colors.lavenderDeep,
+            }}
+          />
+        </View>
+        {birthdayEnabled ? (
+          <TextInput
+            value={birthdayRewardText}
+            onChangeText={setBirthdayRewardText}
+            placeholder="Birthday treat description"
+            placeholderTextColor={theme.colors.faint}
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+                color: theme.colors.text,
+              },
+            ]}
+          />
+        ) : null}
+
+        {/* Nearby Alert */}
+        <View style={styles.toggleRow}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={[styles.ruleLabel, { color: theme.colors.text }]}>
+              Nearby Lock-Screen Alert
+            </Text>
+            <Text style={[styles.ruleSub, { color: theme.colors.muted }]}>
+              On-device Wallet geofence (Apple PassKit supports up to 10 locations)
+            </Text>
+          </View>
+          <Switch
+            value={nearbyEnabled}
+            onValueChange={setNearbyEnabled}
+            trackColor={{
+              false: theme.colors.surface2,
+              true: theme.colors.lavenderDeep,
+            }}
+          />
+        </View>
+        {nearbyEnabled ? (
+          <TextInput
+            value={nearbyText}
+            onChangeText={setNearbyText}
+            placeholder="Lock screen message near store"
+            placeholderTextColor={theme.colors.faint}
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+                color: theme.colors.text,
+              },
+            ]}
+          />
+        ) : null}
+
+        {feedback ? (
+          <Text
+            style={[
+              styles.feedbackText,
+              { color: feedback.ok ? theme.colors.green : theme.colors.red },
+            ]}
+          >
+            {feedback.text}
+          </Text>
+        ) : null}
+
         <TouchableOpacity
           accessibilityRole="button"
-          activeOpacity={0.85}
-          onPress={() => onOpenLegal("privacy")}
-          style={styles.linkButton}
+          disabled={savingRules}
+          onPress={() => void handleSaveRules()}
+          style={[
+            styles.primaryBtn,
+            { backgroundColor: theme.colors.lavender, marginTop: 4 },
+          ]}
         >
-          <Text style={styles.linkButtonText}>Privacy policy</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          accessibilityRole="button"
-          activeOpacity={0.85}
-          onPress={() => onOpenLegal("terms")}
-          style={styles.linkButton}
-        >
-          <Text style={styles.linkButtonText}>Terms of use</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          accessibilityRole="button"
-          activeOpacity={0.85}
-          onPress={() => onOpenLegal("support")}
-          style={styles.linkButton}
-        >
-          <Text style={styles.linkButtonText}>Support</Text>
+          {savingRules ? (
+            <ActivityIndicator color={theme.colors.darkText} />
+          ) : (
+            <Text
+              style={[styles.primaryBtnText, { color: theme.colors.darkText }]}
+            >
+              Save Fraud & Automation Rules
+            </Text>
+          )}
         </TouchableOpacity>
       </View>
     </View>
@@ -170,128 +594,132 @@ export function ProgramScreen({
 }
 
 const styles = StyleSheet.create({
-  aboutCard: {
-    gap: 8,
-    marginTop: spacing.gap,
+  actionGrid: {
+    flexDirection: "row",
+    gap: 10,
   },
-  aboutText: {
-    color: colors.muted,
+  card: {
+    borderRadius: spacing.radiusCard,
+    borderWidth: 1,
+    gap: 12,
+    padding: spacing.card,
+  },
+  feedbackText: {
+    ...type.caption,
+    fontWeight: "600",
+  },
+  input: {
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
     fontSize: 15,
-    fontWeight: "400",
-    lineHeight: 22,
+    minHeight: 48,
+    paddingHorizontal: 14,
   },
-  buildButton: {
+  kicker: {
+    ...type.label,
+  },
+  mutedBody: {
+    ...type.body,
+  },
+  primaryBtn: {
     alignItems: "center",
-    backgroundColor: colors.darkText,
     borderRadius: spacing.radiusPill,
+    flexDirection: "row",
+    gap: 6,
     justifyContent: "center",
-    marginTop: 14,
     minHeight: spacing.touchMin,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
   },
-  buildButtonText: {
-    color: colors.white,
+  primaryBtnText: {
     fontSize: 14,
     fontWeight: "700",
   },
-  buildCard: {
-    borderRadius: spacing.radiusCard,
-    marginTop: 18,
-    padding: 22,
-  },
-  buildSub: {
-    color: colors.darkText,
-    marginTop: 6,
-    opacity: 0.8,
-    ...type.body,
-  },
-  buildTitle: {
-    color: colors.darkText,
-    ...type.section,
-  },
-  divider: {
-    backgroundColor: colors.border,
-    height: 1,
+  qrBlock: {
+    alignItems: "center",
+    gap: 8,
     marginVertical: 4,
   },
-  linkButton: {
-    alignItems: "center",
-    backgroundColor: colors.surface2,
-    borderRadius: spacing.radiusPill,
-    justifyContent: "center",
-    marginTop: 6,
-    minHeight: spacing.touchMin,
+  rewardLine: {
+    ...type.bodyStrong,
   },
-  linkButtonText: {
-    color: colors.text,
+  root: {
+    gap: 14,
+  },
+  rowBetween: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  ruleLabel: {
+    ...type.bodyStrong,
+  },
+  ruleSub: {
+    ...type.caption,
+  },
+  secondaryBtn: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 6,
+    justifyContent: "center",
+    minHeight: spacing.touchMin,
+    paddingHorizontal: 14,
+  },
+  secondaryBtnText: {
     fontSize: 14,
     fontWeight: "600",
   },
-  rewardCard: {
-    marginTop: 18,
+  sectionTitle: {
+    ...type.section,
   },
-  rewardLabel: {
-    color: colors.muted,
-    ...type.label,
+  shareUrl: {
+    ...type.caption,
   },
-  rewardSub: {
-    marginTop: 8,
+  statusBadge: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
-  rewardValue: {
-    color: colors.text,
-    fontSize: 24,
+  statusText: {
+    fontSize: 11,
     fontWeight: "700",
-    marginTop: 8,
   },
-  settingsCard: {
-    marginTop: spacing.gap,
+  stepBtn: {
+    alignItems: "center",
+    borderRadius: 999,
+    borderWidth: 1,
+    height: 40,
+    justifyContent: "center",
+    width: 40,
   },
-  staffCard: {
-    marginTop: spacing.gap,
-  },
-  staffSub: {
-    marginTop: 4,
-  },
-  codeInput: {
-    backgroundColor: colors.surface2,
-    borderRadius: spacing.radiusInner,
-    color: colors.text,
-    fontSize: 24,
+  stepVal: {
+    fontSize: 15,
     fontWeight: "700",
-    letterSpacing: 8,
-    marginTop: 12,
-    minHeight: 56,
-    paddingHorizontal: 16,
+    fontVariant: ["tabular-nums"],
+    minWidth: 42,
     textAlign: "center",
   },
-  sub: {
-    color: colors.muted,
-    marginTop: 6,
-    ...type.body,
+  stepper: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 6,
+  },
+  stepperRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    paddingVertical: 4,
   },
   title: {
-    color: colors.text,
     ...type.title,
+    marginTop: 2,
   },
   toggleRow: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12,
-    paddingVertical: 10,
-  },
-  toggleSub: {
-    color: colors.muted,
-    fontSize: 12,
-    fontWeight: "500",
-    lineHeight: 18,
-    marginTop: 2,
-  },
-  toggleText: {
-    flex: 1,
-  },
-  toggleTitle: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: "600",
+    justifyContent: "space-between",
+    paddingVertical: 4,
   },
 });

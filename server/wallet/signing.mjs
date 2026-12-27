@@ -2,6 +2,7 @@ import { X509Certificate, createHash, createPrivateKey, createPublicKey, sign } 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { buildApplePass, buildGooglePass, PASS_TYPE_IDENTIFIER, validatePassProgram } from '../../src/lib/pass.ts';
+import { enrichApplePassPayload, generateDefaultPassAssets } from './pass-assets.mjs';
 import { passZip } from './zip.mjs';
 
 const jsonBytes = (x) => Buffer.from(JSON.stringify(x));
@@ -32,7 +33,7 @@ function record(input, now) {
 
 // Configuration and mounted PEM paths are supplied ONLY by the signing service operator.
 // Use the official Apple trust root and matching WWDR certificate, not the App Store Connect key.
-export function createAppleSigner({ teamIdentifier, certificatePath, privateKeyPath, intermediatePath, rootPath, assets, appleUpdates }) {
+export function createAppleSigner({ teamIdentifier, certificatePath, privateKeyPath, intermediatePath, rootPath, assets, autoAssets = false, appleUpdates }) {
   if (!/^[A-Z0-9]{10}$/.test(teamIdentifier ?? '')) throw new Error('Invalid Apple Wallet signing configuration.');
   if (appleUpdates !== undefined && (!(appleUpdates.url instanceof URL) || appleUpdates.url.protocol !== 'https:' || typeof appleUpdates.tokenFor !== 'function')) throw new Error('Invalid Apple Wallet update configuration.');
   const signer = new X509Certificate(readFileSync(certificatePath));
@@ -45,7 +46,7 @@ export function createAppleSigner({ teamIdentifier, certificatePath, privateKeyP
     if (!assetName.test(key) || !Buffer.isBuffer(bytes) || bytes.length < 32 || bytes.length > 1024 * 1024 || !png.equals(bytes.subarray(0,8))) throw new Error('Invalid Apple Wallet artwork.');
     return [key, Buffer.from(bytes)];
   });
-  if (!art.some(([key]) => key === 'icon.png') || !art.some(([key]) => key === 'icon@2x.png')) throw new Error('Apple Wallet icons are required.');
+  if (!autoAssets && (!art.some(([key]) => key === 'icon.png') || !art.some(([key]) => key === 'icon@2x.png'))) throw new Error('Apple Wallet icons are required.');
   art.sort(([a], [b]) => a.localeCompare(b));
   return (trustedRecord, now = new Date()) => {
     if ([signer, intermediate, root].some((x) => now < new Date(x.validFrom) || now >= new Date(x.validTo))) throw new Error('Apple Wallet certificates are outside their validity period.');
@@ -56,10 +57,13 @@ export function createAppleSigner({ teamIdentifier, certificatePath, privateKeyP
       p.webServiceURL = appleUpdates.url.href;
       p.authenticationToken = appleUpdates.tokenFor(trustedRecord.passId);
     }
-    p.backgroundColor = 'rgb(' + p.backgroundColor.slice(1).match(/../g).map((x) => Number.parseInt(x, 16)).join(', ') + ')';
+    enrichApplePassPayload(p, trustedRecord);
     p.barcodes = [p.barcode];
     if (p.expirationDate) p.expirationDate = `${p.expirationDate}T23:59:59` + zonedOffset(p.expirationDate, trustedRecord.timeZone);
-    const contents = [['pass.json', jsonBytes(p)], ...art];
+    const effectiveArt = art.length > 0
+      ? art
+      : Object.entries(generateDefaultPassAssets({ brandColor: program.brandColor })).sort(([a], [b]) => a.localeCompare(b));
+    const contents = [['pass.json', jsonBytes(p)], ...effectiveArt];
     const manifest = jsonBytes(Object.fromEntries(contents.map(([name, data]) => [name, createHash('sha1').update(data).digest('hex')])));
     let cms;
     try {
