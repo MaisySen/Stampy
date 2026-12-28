@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { derivePassState } from '../../src/lib/pass.ts';
 import { generateQrMatrix } from '../../src/lib/qr.ts';
 import { createWebRouter } from '../../web/router.mjs';
-import { buildSecurityHeaders, escapeAttr } from '../../web/layout.mjs';
+import { buildSecurityHeaders, escapeAttr, escapeHtml } from '../../web/layout.mjs';
 import {
   renderCardPage,
   renderEnrollPage,
