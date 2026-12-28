@@ -44,7 +44,7 @@ export function createCloudflareEmailMailer({
   const cleanReplyTo = parseEmailAddress(replyTo);
   const configured = Boolean(cleanAccount && cleanToken && cleanFrom && typeof fetchImpl === 'function');
 
-  async function send({ to, subject, text, html }) {
+  async function send({ to, subject, text, html, headers }) {
     if (!configured) {
       return { sent: false, reason: 'EMAIL_NOT_CONFIGURED' };
     }
@@ -56,6 +56,9 @@ export function createCloudflareEmailMailer({
     };
     if (html) payload.html = html;
     if (cleanReplyTo) payload.reply_to = cleanReplyTo;
+    if (headers && typeof headers === 'object' && Object.keys(headers).length > 0) {
+      payload.headers = headers;
+    }
 
     const url = `${CF_API_BASE}/accounts/${encodeURIComponent(cleanAccount)}/email/sending/send`;
     try {
@@ -97,13 +100,16 @@ export function createResendMailer({
 } = {}) {
   const configured = Boolean(apiKey && from && typeof fetchImpl === 'function');
 
-  async function send({ to, subject, text, html }) {
+  async function send({ to, subject, text, html, headers }) {
     if (!configured) {
       return { sent: false, reason: 'EMAIL_NOT_CONFIGURED' };
     }
     const payload = { from, to: Array.isArray(to) ? to : [to], subject, text };
     if (html) payload.html = html;
     if (replyTo) payload.reply_to = replyTo;
+    if (headers && typeof headers === 'object' && Object.keys(headers).length > 0) {
+      payload.headers = headers;
+    }
     try {
       const res = await fetchImpl(RESEND_ENDPOINT, {
         method: 'POST',
@@ -201,4 +207,34 @@ export function staffInviteEmail({ businessName, role, inviteUrl, token }) {
 <p style="font-family:monospace;font-size:15px">${escapeHtml(token)}</p>
 <p style="color:#57534E">Stampies by Fintex Australia Pty Ltd</p>`;
   return { subject, text, html };
+}
+
+export function campaignEmail({ businessName, customerName, message, cardUrl, unsubscribeUrl }) {
+  const greeting = customerName ? `Hi ${customerName},` : 'Hi there,';
+  const subject = `A note from ${businessName}`;
+  const text = [
+    greeting,
+    '',
+    message,
+    '',
+    cardUrl ? `View your loyalty card: ${cardUrl}` : '',
+    '',
+    'You received this message because you opted in to loyalty offers.',
+    unsubscribeUrl ? `Unsubscribe with one click (no login needed): ${unsubscribeUrl}` : '',
+    '',
+    `${businessName} via Stampies (Fintex Australia Pty Ltd, ABN 60 688 406 108)`,
+  ].filter(Boolean).join('\n');
+  const html = `<p>${escapeHtml(greeting)}</p>
+<p>${escapeHtml(message)}</p>
+${cardUrl ? `<p><a href="${escapeHtml(cardUrl)}">View your digital loyalty card</a></p>` : ''}
+<hr style="border:none;border-top:1px solid #E5E7EB;margin:20px 0"/>
+<p style="font-size:12px;color:#57534E">You received this message because you opted in to loyalty offers from ${escapeHtml(businessName)}.${unsubscribeUrl ? ` <a href="${escapeHtml(unsubscribeUrl)}">Unsubscribe in one click</a>.` : ''}</p>
+<p style="font-size:12px;color:#78716C">Sent via Stampies by Fintex Australia Pty Ltd (ABN 60 688 406 108)</p>`;
+  const headers = unsubscribeUrl
+    ? {
+        'List-Unsubscribe': `<${unsubscribeUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      }
+    : undefined;
+  return { subject, text, html, headers };
 }

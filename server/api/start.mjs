@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { createAppleSigner, createGoogleSigner } from '../wallet/signing.mjs';
+import { createGoogleWalletUpdater } from '../wallet/google-updates.mjs';
 import { createAppleWalletPushSender } from '../wallet/apple-push.mjs';
 import { resolvePgSsl, runMigrations } from './migrate.mjs';
 import { createPlatformServer } from './platform-server.mjs';
@@ -136,16 +137,19 @@ export function loadPlatformConfig(env = process.env) {
   }
 
   let google = null;
+  let googleUpdates = null;
   const googleKeyPath = pemFiles.paths.STAMPIES_GOOGLE_PRIVATE_KEY_PATH;
   if (env.STAMPIES_GOOGLE_ISSUER_ID && env.STAMPIES_GOOGLE_CLASS_ID &&
       env.STAMPIES_GOOGLE_CLIENT_EMAIL && googleKeyPath) {
-    google = createGoogleSigner({
+    const googleConfig = {
       issuerId: env.STAMPIES_GOOGLE_ISSUER_ID,
       classId: env.STAMPIES_GOOGLE_CLASS_ID,
       clientEmail: env.STAMPIES_GOOGLE_CLIENT_EMAIL,
       privateKeyPath: googleKeyPath,
       origin: env.STAMPIES_WALLET_ORIGIN || origin,
-    });
+    };
+    google = createGoogleSigner(googleConfig);
+    googleUpdates = createGoogleWalletUpdater(googleConfig);
   }
 
   const stripe = {
@@ -169,6 +173,7 @@ export function loadPlatformConfig(env = process.env) {
       origin: env.STAMPIES_WALLET_ORIGIN || undefined,
       apple: apple || undefined,
       google: google || undefined,
+      googleUpdates: googleUpdates || undefined,
     },
     stripe,
     adminEmails,

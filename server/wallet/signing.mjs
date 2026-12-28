@@ -69,6 +69,9 @@ export function createAppleSigner({ teamIdentifier, certificatePath, privateKeyP
           brandColor: program.brandColor,
           stamps,
           target: program.target,
+          stampIcon: trustedRecord.program?.stampIcon ?? 'coffee',
+          rewardsAvailable: trustedRecord.rewardsAvailable ?? 0,
+          customLogoPng: trustedRecord.customLogoPng ?? null,
         })).sort(([a], [b]) => a.localeCompare(b));
     const contents = [['pass.json', jsonBytes(p)], ...effectiveArt];
     const manifest = jsonBytes(Object.fromEntries(contents.map(([name, data]) => [name, createHash('sha1').update(data).digest('hex')])));
@@ -107,7 +110,14 @@ export function googleLoyaltyObject({issuerId, classId, origin}, trustedRecord, 
   const p = buildGooglePass(program, stamps, options);
   p.id = `${issuerId}.stampies-${passId}`;
   p.classId = classId;
-  p.linksModuleData.uris = [{uri: `${origin}/p/${passId}`, description: 'Open Stampies', id: 'pass-page'}];
+  const cardPath = trustedRecord.cardToken ? `/card/${encodeURIComponent(trustedRecord.cardToken)}` : `/p/${passId}`;
+  p.linksModuleData.uris = [{uri: `${origin}${cardPath}`, description: 'Open Stampies Card', id: 'pass-page'}];
+  if (Number.isInteger(trustedRecord.rewardsAvailable) && trustedRecord.rewardsAvailable > 0) {
+    p.secondaryLoyaltyPoints = {
+      label: 'Rewards Ready',
+      balance: { int: trustedRecord.rewardsAvailable },
+    };
+  }
   if (program.expiryIso) p.validTimeInterval.end.date = `${program.expiryIso}T23:59:59${zonedOffset(program.expiryIso, trustedRecord.timeZone)}`;
   return p;
 }

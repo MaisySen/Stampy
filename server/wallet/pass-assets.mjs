@@ -8,6 +8,11 @@ const DARK_INK_HEX = '#17171E';
 const LIGHT_INK_HEX = '#FFFFFF';
 const APPLE_MAX_LOCATIONS = 10;
 
+export const STAMP_ICONS = Object.freeze([
+  'coffee', 'star', 'heart', 'croissant', 'scissors',
+  'dumbbell', 'burger', 'cocktail', 'paw', 'sparkle',
+]);
+
 // Precomputed IEEE 802.3 CRC-32 table for PNG chunks.
 const CRC_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -128,7 +133,68 @@ export function encodeRgbaPng({ width, height, rgba }) {
   ]);
 }
 
-function renderCardAsset({ width, height, bg, accent, variant, stamps = null, target = null }) {
+function stampGlyphInside(nx, ny, icon) {
+  // Normalized coordinates nx, ny in [-1, 1] inside a stamp circle.
+  switch (icon) {
+    case 'star': {
+      const a = Math.atan2(ny, nx);
+      const r = Math.hypot(nx, ny);
+      const starR = 0.42 + 0.24 * Math.cos(5 * (a + Math.PI / 2));
+      return r <= starR;
+    }
+    case 'heart': {
+      const x = nx * 1.35;
+      const y = -ny * 1.35 + 0.15;
+      const eq = (x * x + y * y - 0.55) ** 3 - x * x * y * y * y;
+      return eq <= 0;
+    }
+    case 'sparkle': {
+      return Math.pow(Math.abs(nx), 0.65) + Math.pow(Math.abs(ny), 0.65) <= 0.68;
+    }
+    case 'burger': {
+      return Math.abs(nx) <= 0.52 && (
+        (ny >= -0.45 && ny <= -0.14) ||
+        (ny >= -0.06 && ny <= 0.1) ||
+        (ny >= 0.18 && ny <= 0.42)
+      );
+    }
+    case 'dumbbell': {
+      return (Math.abs(ny) <= 0.12 && Math.abs(nx) <= 0.55) ||
+        (Math.abs(nx) >= 0.34 && Math.abs(nx) <= 0.58 && Math.abs(ny) <= 0.36);
+    }
+    case 'cocktail': {
+      return (ny >= -0.45 && ny <= 0.05 && Math.abs(nx) <= (0.05 - ny) * 1.1) ||
+        (Math.abs(nx) <= 0.08 && ny >= 0.05 && ny <= 0.44) ||
+        (ny >= 0.38 && ny <= 0.48 && Math.abs(nx) <= 0.3);
+    }
+    case 'paw': {
+      const pad = Math.hypot(nx, ny - 0.16) <= 0.24;
+      const t1 = Math.hypot(nx + 0.28, ny + 0.14) <= 0.11;
+      const t2 = Math.hypot(nx + 0.1, ny + 0.28) <= 0.11;
+      const t3 = Math.hypot(nx - 0.1, ny + 0.28) <= 0.11;
+      const t4 = Math.hypot(nx - 0.28, ny + 0.14) <= 0.11;
+      return pad || t1 || t2 || t3 || t4;
+    }
+    case 'scissors': {
+      return (Math.abs(nx - ny) <= 0.1 && Math.abs(nx) <= 0.44) ||
+        (Math.abs(nx + ny) <= 0.1 && Math.abs(nx) <= 0.44);
+    }
+    case 'croissant': {
+      const d = Math.hypot(nx, ny + 0.08);
+      return d <= 0.52 && Math.hypot(nx, ny - 0.28) >= 0.34;
+    }
+    case 'coffee':
+    default: {
+      // Cup body + handle
+      const cup = nx >= -0.34 && nx <= 0.26 && ny >= -0.22 && ny <= 0.36;
+      const handleDist = Math.hypot(nx - 0.28, ny - 0.04);
+      const handle = nx >= 0.22 && handleDist <= 0.2 && handleDist >= 0.1;
+      return cup || handle;
+    }
+  }
+}
+
+function renderCardAsset({ width, height, bg, accent, variant, stamps = null, target = null, stampIcon = 'coffee', rewardsAvailable = 0 }) {
   const rgba = new Uint8Array(width * height * 4);
   const cx = width / 2;
   const cy = height / 2;
@@ -159,7 +225,7 @@ function renderCardAsset({ width, height, bg, accent, variant, stamps = null, ta
         y: padY + cellH * (r + 0.5),
         r: dotR,
         filled: i < filled,
-        isReward: i === total - 1 && filled >= total,
+        isReward: (i === total - 1 && filled >= total) || (rewardsAvailable > 0 && i === total - 1),
       });
     }
   }
@@ -191,7 +257,9 @@ function renderCardAsset({ width, height, bg, accent, variant, stamps = null, ta
           if (dist <= c.r) {
             if (c.filled) {
               const fillColor = c.isReward ? rewardAccent : accent;
-              if (dist >= c.r * 0.68 && dist <= c.r * 0.82) {
+              const nx = dx / c.r;
+              const ny = dy / c.r;
+              if (stampGlyphInside(nx, ny, stampIcon)) {
                 r = Math.round(bg.r * 0.88);
                 g = Math.round(bg.g * 0.88);
                 b = Math.round(bg.b * 0.88);
@@ -221,21 +289,30 @@ function renderCardAsset({ width, height, bg, accent, variant, stamps = null, ta
 }
 
 // Generates valid @1x/@2x/@3x PNG icon, logo, and dynamic stamp strip assets in pure Node.
-export function generateDefaultPassAssets({ brandColor = '#1F2937', stamps = null, target = null } = {}) {
+export function generateDefaultPassAssets({
+  brandColor = '#1F2937',
+  stamps = null,
+  target = null,
+  stampIcon = 'coffee',
+  rewardsAvailable = 0,
+  customLogoPng = null,
+} = {}) {
   const colors = accessiblePassColors(brandColor);
   const bg = parseHexColor(colors.backgroundHex);
   const accent = parseHexColor(colors.foregroundHex);
+  const hasCustomLogo = Buffer.isBuffer(customLogoPng) && customLogoPng.length >= 32 &&
+    PNG_SIGNATURE.equals(customLogoPng.subarray(0, 8));
 
   return {
     'icon.png': renderCardAsset({ width: 29, height: 29, bg, accent, variant: 'icon' }),
     'icon@2x.png': renderCardAsset({ width: 58, height: 58, bg, accent, variant: 'icon' }),
     'icon@3x.png': renderCardAsset({ width: 87, height: 87, bg, accent, variant: 'icon' }),
-    'logo.png': renderCardAsset({ width: 160, height: 50, bg, accent, variant: 'logo' }),
-    'logo@2x.png': renderCardAsset({ width: 320, height: 100, bg, accent, variant: 'logo' }),
-    'logo@3x.png': renderCardAsset({ width: 480, height: 150, bg, accent, variant: 'logo' }),
-    'strip.png': renderCardAsset({ width: 375, height: 123, bg, accent, variant: 'strip', stamps, target }),
-    'strip@2x.png': renderCardAsset({ width: 750, height: 246, bg, accent, variant: 'strip', stamps, target }),
-    'strip@3x.png': renderCardAsset({ width: 1125, height: 369, bg, accent, variant: 'strip', stamps, target }),
+    'logo.png': hasCustomLogo ? customLogoPng : renderCardAsset({ width: 160, height: 50, bg, accent, variant: 'logo' }),
+    'logo@2x.png': hasCustomLogo ? customLogoPng : renderCardAsset({ width: 320, height: 100, bg, accent, variant: 'logo' }),
+    'logo@3x.png': hasCustomLogo ? customLogoPng : renderCardAsset({ width: 480, height: 150, bg, accent, variant: 'logo' }),
+    'strip.png': renderCardAsset({ width: 375, height: 123, bg, accent, variant: 'strip', stamps, target, stampIcon, rewardsAvailable }),
+    'strip@2x.png': renderCardAsset({ width: 750, height: 246, bg, accent, variant: 'strip', stamps, target, stampIcon, rewardsAvailable }),
+    'strip@3x.png': renderCardAsset({ width: 1125, height: 369, bg, accent, variant: 'strip', stamps, target, stampIcon, rewardsAvailable }),
   };
 }
 
@@ -319,6 +396,40 @@ export function enrichApplePassPayload(payload, trustedRecord = {}) {
         value: links.preferencesUrl.trim(),
       });
     }
+    if (isSafeHttpsUrl(links.referralUrl)) {
+      backFields.push({
+        key: 'referral',
+        label: 'INVITE A FRIEND',
+        value: links.referralUrl.trim(),
+      });
+    }
+    if (typeof trustedRecord.memberCode === 'string' && trustedRecord.memberCode.trim()) {
+      backFields.push({
+        key: 'memberCode',
+        label: 'MEMBER CODE',
+        value: `#${trustedRecord.memberCode.trim()}`,
+      });
+    }
+    if (typeof trustedRecord.lastMessage === 'string' && trustedRecord.lastMessage.trim()) {
+      backFields.push({
+        key: 'latestMessage',
+        label: 'LATEST UPDATE',
+        value: trustedRecord.lastMessage.trim().slice(0, 200),
+        changeMessage: '%@',
+      });
+    }
+  }
+
+  // Banked rewards header badge when customer has >0 rewards ready.
+  if (Number.isInteger(trustedRecord.rewardsAvailable) && trustedRecord.rewardsAvailable > 0 && payload.storeCard) {
+    payload.storeCard.headerFields = [
+      {
+        key: 'rewards',
+        label: 'REWARDS READY',
+        value: String(trustedRecord.rewardsAvailable),
+        changeMessage: 'Rewards ready: %@',
+      },
+    ];
   }
 
   return payload;

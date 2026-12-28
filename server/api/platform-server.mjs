@@ -44,7 +44,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const BUSINESS_ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
-const IDEMPOTENCY_RE = /^[A-Za-z0-9_-]{8,100}$/;
+const IDEMPOTENCY_RE = /^[A-Za-z0-9_-]{16,100}$/;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 60 * 60 * 1000;
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -166,6 +166,7 @@ function formatLocation(row) {
     code: row.code,
     name: row.name,
     address: row.address ?? '',
+    openingHours: row.opening_hours ?? null,
     lat: row.latitude ?? null,
     lng: row.longitude ?? null,
     timeZone: row.time_zone ?? 'Australia/Sydney',
@@ -237,9 +238,53 @@ function formatProgram(row, origin, businessName = null, businessId = null) {
     expiryDays: row.expiry_days !== undefined && row.expiry_days !== null ? Number(row.expiry_days) : null,
     expiryDate: row.expiry_iso ?? null,
     expiryIso: row.expiry_iso ?? null,
+    stampIcon: row.stamp_icon || 'coffee',
+    welcomeStamps: Number(row.welcome_stamps ?? 0),
+    milestoneAt: row.milestone_at !== undefined && row.milestone_at !== null ? Number(row.milestone_at) : null,
+    milestoneReward: row.milestone_reward ?? null,
+    referralEnabled: Boolean(row.referral_enabled),
+    referralBonusStamps: Number(row.referral_bonus_stamps ?? 1),
+    doubleStampDays: Array.isArray(row.double_stamp_days) ? row.double_stamp_days.map(Number) : [],
+    doubleStampStartHour: row.double_stamp_start_hour !== undefined && row.double_stamp_start_hour !== null ? Number(row.double_stamp_start_hour) : null,
+    doubleStampEndHour: row.double_stamp_end_hour !== undefined && row.double_stamp_end_hour !== null ? Number(row.double_stamp_end_hour) : null,
+    termsText: row.terms_text ?? null,
+    autoWelcomeEnabled: row.auto_welcome_enabled !== false,
+    autoBirthdayEnabled: Boolean(row.auto_birthday_enabled),
+    autoWinbackEnabled: Boolean(row.auto_winback_enabled),
+    autoExpiryWarnEnabled: row.auto_expiry_warn_enabled !== false,
     publishedAt: row.published_at ? new Date(row.published_at).toISOString() : null,
     shareUrl: `${origin}/p/${row.public_code}`,
   };
+}
+
+function isDoubleStampActive(program, nowDate) {
+  const days = Array.isArray(program.double_stamp_days) ? program.double_stamp_days.map(Number) : [];
+  if (days.length === 0) return false;
+  const tz = program.time_zone || 'Australia/Sydney';
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', hour: 'numeric', hour12: false })
+      .formatToParts(nowDate)
+      .map((p) => [p.type, p.value]),
+  );
+  const dowMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const dow = dowMap[parts.weekday];
+  const hour = Number(parts.hour) % 24;
+  if (!days.includes(dow)) return false;
+  const startH = program.double_stamp_start_hour !== null && program.double_stamp_start_hour !== undefined ? Number(program.double_stamp_start_hour) : 0;
+  const endH = program.double_stamp_end_hour !== null && program.double_stamp_end_hour !== undefined ? Number(program.double_stamp_end_hour) : 24;
+  return hour >= startH && hour < endH;
+}
+
+function computeMemberExpiryIso(program, nowDate) {
+  const policy = program.expiry_policy || (program.expiry_iso ? 'fixed_date' : 'none');
+  if (policy === 'rolling_days' && Number.isInteger(Number(program.expiry_days)) && Number(program.expiry_days) >= 1) {
+    const exp = new Date(nowDate.getTime() + Number(program.expiry_days) * 24 * 60 * 60 * 1000);
+    return exp.toISOString();
+  }
+  if (policy === 'fixed_date' && typeof program.expiry_iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(program.expiry_iso)) {
+    return `${program.expiry_iso}T23:59:59.000Z`;
+  }
+  return null;
 }
 
 function isBirthdayTodayInZone(month, day, nowDate, timeZone) {
@@ -249,44 +294,57 @@ function isBirthdayTodayInZone(month, day, nowDate, timeZone) {
   return mm === month && dd === day;
 }
 
-function formatCustomerCard(row, nowDate) {
+function formatCustomerCard(row, nowDate, origin = '') {
   const tz = row.time_zone || 'Australia/Sydney';
   const todayIso = localDayString(nowDate, tz);
   const bal = Number(row.balance);
   const tgt = Number(row.target);
+  const rewardsAvailable = Number(row.rewards_available ?? 0);
   const rawStatus = row.membership_status ?? row.status ?? 'active';
+  const effectiveExpiryIso = row.expires_at
+    ? new Date(row.expires_at).toISOString().slice(0, 10)
+    : (row.expiry_iso ?? undefined);
   const state = rawStatus === 'blocked'
     ? 'expired'
     : derivePassState({
-        stamps: bal,
+        stamps: rewardsAvailable > 0 ? tgt : bal,
         target: tgt,
         redeemed: false,
-        expiryIso: row.expiry_iso ?? undefined,
+        expiryIso: effectiveExpiryIso,
         todayIso,
       });
   const bMonth = row.birthday_month !== undefined && row.birthday_month !== null ? Number(row.birthday_month) : null;
   const bDay = row.birthday_day !== undefined && row.birthday_day !== null ? Number(row.birthday_day) : null;
+  const memberCode = row.member_code ?? String(row.pass_id || '').replace(/^stp_/, '').slice(0, 6).toUpperCase();
+  const referralUrl = (row.referral_enabled && row.public_code && origin)
+    ? `${origin}/p/${encodeURIComponent(row.public_code)}?ref=${encodeURIComponent(memberCode)}`
+    : null;
   return {
     membershipId: row.membership_id ?? row.id,
     passId: row.pass_id,
+    memberCode,
     businessId: row.business_id ?? '',
     programId: row.program_id ?? '',
     businessName: row.business_name,
     businessCategory: row.category ?? 'cafe',
     logoUrl: row.program_logo_url ?? row.merchant_logo_url ?? null,
+    photoUrl: row.photo_url ?? null,
+    stampIcon: row.stamp_icon ?? 'coffee',
     rewardText: row.reward_text,
     programReward: row.reward_text,
     balance: bal,
     stamps: bal,
     target: tgt,
     stampsLeft: Math.max(0, tgt - bal),
-    rewardAvailable: rawStatus === 'active' && bal >= tgt,
+    rewardsAvailable,
+    rewardAvailable: rawStatus === 'active' && (rewardsAvailable > 0 || bal >= tgt),
     lifetimeStamps: Number(row.lifetime_stamps ?? 0),
     rewardsRedeemed: Number(row.rewards_redeemed ?? 0),
     totalVisits: Number(row.total_visits ?? 0),
     lastVisitAt: row.last_visit_at ? new Date(row.last_visit_at).toISOString() : null,
     state,
     status: rawStatus,
+    isTest: Boolean(row.is_test),
     brandColor: row.brand_color ?? '#154734',
     coverStyle: row.cover_style ?? 'classic',
     customerName: row.customer_name ?? null,
@@ -301,7 +359,12 @@ function formatCustomerCard(row, nowDate) {
     feedbackUrl: row.feedback_url ?? null,
     customLinkLabel: row.custom_link_label ?? null,
     customLinkUrl: row.custom_link_url ?? null,
-    expiryIso: row.expiry_iso ?? null,
+    referralUrl,
+    milestoneAt: row.milestone_at !== undefined && row.milestone_at !== null ? Number(row.milestone_at) : null,
+    milestoneReward: row.milestone_reward ?? null,
+    lastMessage: row.last_message ?? null,
+    expiryIso: effectiveExpiryIso ?? null,
+    expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
   };
 }
 
@@ -343,9 +406,11 @@ export async function createPlatformServer({
   // Build canonical pass record loader for Apple & Google Wallet.
   async function loadPassRecordByPassId(passId) {
     const res = await pool.query(
-      `SELECT m.id AS membership_id, m.merchant_id, m.pass_id, m.balance, m.source_version,
+      `SELECT m.id AS membership_id, m.merchant_id, m.pass_id, m.balance, m.rewards_available,
+              m.member_code, m.expires_at, m.last_message, m.source_version,
               m.status AS membership_status, m.card_token,
               p.public_code, p.reward_text, p.target, p.time_zone, p.brand_color, p.cover_style,
+              p.stamp_icon, p.logo_url, p.referral_enabled,
               p.menu_url, p.feedback_url, p.custom_link_label, p.custom_link_url,
               p.wifi_ssid, p.wifi_password,
               p.geofence_enabled, p.geofence_message, p.expiry_iso,
@@ -372,12 +437,33 @@ export async function createPlatformServer({
       longitude: Number(l.longitude),
       relevantText: row.geofence_message || `You are near ${row.business_name} (${l.name}).`,
     }));
+    let customLogoPng = null;
+    const mediaMatch = typeof row.logo_url === 'string' && /\/api\/v1\/media\/([0-9a-f-]{36})$/i.exec(row.logo_url);
+    if (mediaMatch) {
+      const mRes = await pool.query(
+        "SELECT bytes, content_type FROM stampies_loyalty.media_assets WHERE id = $1 AND content_type = 'image/png'",
+        [mediaMatch[1]],
+      );
+      if (mRes.rows.length === 1 && Buffer.isBuffer(mRes.rows[0].bytes)) {
+        customLogoPng = mRes.rows[0].bytes;
+      }
+    }
     const firstLoc = locations[0];
     const safeTarget = Math.min(12, Math.max(4, Number(row.target)));
     const safeStamps = Math.min(safeTarget, Math.max(0, Number(row.balance)));
+    const rewardsAvailable = Number(row.rewards_available ?? 0);
     const isVoided = row.membership_status === 'blocked';
+    const effectiveExpiryIso = row.expires_at
+      ? new Date(row.expires_at).toISOString().slice(0, 10)
+      : (row.expiry_iso || undefined);
+    const memberCode = row.member_code || String(row.pass_id || '').replace(/^stp_/, '').slice(0, 6).toUpperCase();
     const record = {
       passId: row.pass_id,
+      cardToken: row.card_token || undefined,
+      memberCode,
+      rewardsAvailable,
+      lastMessage: row.last_message || undefined,
+      customLogoPng,
       timeZone: row.time_zone || 'Australia/Sydney',
       stamps: safeStamps,
       redeemed: false,
@@ -388,9 +474,10 @@ export async function createPlatformServer({
         target: safeTarget,
         brandColor: HEX_COLOR_RE.test(row.brand_color || '') ? row.brand_color : '#154734',
         cover: String(row.cover_style || 'classic').slice(0, 64),
+        stampIcon: row.stamp_icon || 'coffee',
         barcodeValue: row.pass_id,
         ...(firstLoc ? { latitude: firstLoc.latitude, longitude: firstLoc.longitude } : {}),
-        ...(row.expiry_iso ? { expiryIso: row.expiry_iso } : {}),
+        ...(effectiveExpiryIso ? { expiryIso: effectiveExpiryIso } : {}),
       },
       ...(row.geofence_enabled && locations.length > 0 ? { locations } : {}),
       backLinks: {
@@ -400,13 +487,16 @@ export async function createPlatformServer({
         customLinkUrl: row.custom_link_url || undefined,
         wifiSsid: row.wifi_ssid || undefined,
         wifiPassword: row.wifi_password || undefined,
+        referralUrl: row.referral_enabled && row.public_code
+          ? `${normalizedOrigin}/p/${encodeURIComponent(row.public_code)}?ref=${encodeURIComponent(memberCode)}`
+          : undefined,
         preferencesUrl: row.card_token
           ? `${normalizedOrigin}/card/${encodeURIComponent(row.card_token)}/preferences`
           : `${normalizedOrigin}/p/${encodeURIComponent(row.public_code)}`,
       },
       changeMessage: isVoided
         ? 'Pass voided: %@'
-        : safeStamps >= safeTarget
+        : (rewardsAvailable > 0 || safeStamps >= safeTarget)
           ? 'Reward ready! %@'
           : 'Stamps updated: %@',
     };
@@ -454,7 +544,13 @@ export async function createPlatformServer({
   const stripeWebhookSecret = stripe.webhookSecret || '';
   const stripeConfigured = Boolean(stripeSecretKey);
 
-  const outboxWorker = createWalletOutboxWorker({ pool, walletService, log });
+  const outboxWorker = createWalletOutboxWorker({
+    pool,
+    walletService,
+    mailer,
+    origin: normalizedOrigin,
+    log,
+  });
 
   async function writeAuditLog(client, { merchantId = null, actorUserId = null, actorRole = null, action, targetType = null, targetId = null, details = {} }) {
     await client.query(
@@ -953,6 +1049,29 @@ export async function createPlatformServer({
       if (method === 'POST' && pathname === '/api/v1/account/export') {
         const ctx = await requireAuth(request);
         const merchants = await loadUserMerchants(ctx.user.id);
+        const merchantIds = merchants.map((m) => m.id);
+        let locations = [];
+        let programs = [];
+        let customers = [];
+        let recentEvents = [];
+        let campaigns = [];
+        let auditLogs = [];
+        if (merchantIds.length > 0) {
+          const [locRes, progRes, custRes, evRes, campRes, logRes] = await Promise.all([
+            pool.query('SELECT * FROM stampies_loyalty.locations WHERE merchant_id = ANY($1::uuid[]) ORDER BY created_at ASC', [merchantIds]),
+            pool.query('SELECT * FROM stampies_loyalty.programs WHERE merchant_id = ANY($1::uuid[]) ORDER BY created_at ASC', [merchantIds]),
+            pool.query('SELECT id, merchant_id, pass_id, member_code, customer_name, email, birthday_month, birthday_day, marketing_opt_in, balance, rewards_available, lifetime_stamps, rewards_redeemed, total_visits, last_visit_at, status, is_test, staff_notes, created_at FROM stampies_loyalty.memberships WHERE merchant_id = ANY($1::uuid[]) ORDER BY created_at DESC LIMIT 2000', [merchantIds]),
+            pool.query('SELECT id, merchant_id, membership_id, location_id, event_type, delta, previous_balance, next_balance, method, audit_reason, created_at FROM stampies_loyalty.events WHERE merchant_id = ANY($1::uuid[]) ORDER BY created_at DESC LIMIT 2000', [merchantIds]),
+            pool.query('SELECT id, merchant_id, kind, message, queued_count, skipped_opt_out, skipped_rate_limit, skipped_no_channel, created_at FROM stampies_loyalty.campaigns WHERE merchant_id = ANY($1::uuid[]) ORDER BY created_at DESC LIMIT 200', [merchantIds]),
+            pool.query('SELECT id, merchant_id, actor_role, action, target_type, target_id, details, created_at FROM stampies_loyalty.audit_logs WHERE merchant_id = ANY($1::uuid[]) OR actor_user_id = $2 ORDER BY created_at DESC LIMIT 500', [merchantIds, ctx.user.id]),
+          ]);
+          locations = locRes.rows.map(formatLocation);
+          programs = progRes.rows.map((p) => formatProgram(p, normalizedOrigin));
+          customers = custRes.rows;
+          recentEvents = evRes.rows;
+          campaigns = campRes.rows;
+          auditLogs = logRes.rows;
+        }
         await writeAuditLog(pool, {
           actorUserId: ctx.user.id,
           actorRole: ctx.isPlatformAdmin ? 'platform_admin' : 'user',
@@ -964,6 +1083,12 @@ export async function createPlatformServer({
           exportedAt: now().toISOString(),
           user: formatUser(ctx.user),
           merchants,
+          locations,
+          programs,
+          customers,
+          recentEvents,
+          campaigns,
+          auditLogs,
         });
       }
 
@@ -1051,6 +1176,123 @@ export async function createPlatformServer({
         });
       }
 
+      // 1-Click Spam Act 2003 Unsubscribe (no login required, supports GET + RFC 8058 POST)
+      if ((method === 'GET' || method === 'POST') && (match = /^\/u\/([A-Za-z0-9_-]{16,128})$/.exec(pathname))) {
+        const unsubToken = match[1];
+        const unsubHash = hashToken(unsubToken);
+        const res = await pool.query(
+          `UPDATE stampies_loyalty.memberships
+           SET marketing_opt_in = false, updated_at = $2
+           WHERE unsubscribe_token_hash = $1
+           RETURNING id, merchant_id`,
+          [unsubHash, now().toISOString()],
+        );
+        if (res.rows.length === 1) {
+          await writeAuditLog(pool, {
+            merchantId: res.rows[0].merchant_id,
+            action: 'customer.unsubscribe.one_click',
+            targetType: 'membership',
+            targetId: res.rows[0].id,
+          });
+        }
+        if (method === 'POST') {
+          return new Response('Unsubscribed', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        }
+        return new Response(
+          `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Unsubscribed - Stampies</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#F7F5F0;color:#141413;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}.card{background:#fff;border:1px solid #E5E2DA;border-radius:16px;padding:32px;max-width:420px;text-align:center}h1{font-size:22px;margin:0 0 10px}p{color:#57534E;line-height:1.5;margin:0}</style></head><body><div class="card"><h1>You're unsubscribed</h1><p>You will no longer receive promotional messages for this loyalty card. Your digital stamp card and rewards remain active.</p></div></body></html>`,
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+        );
+      }
+
+      // Real Counter Check-In QR landing (/c/:code)
+      if (method === 'GET' && (match = /^\/c\/([A-Za-z0-9_-]{16,64})$/.exec(pathname))) {
+        const code = match[1];
+        const res = await pool.query(
+          `SELECT dc.code, dc.kind, dc.expires_at, p.public_code, m.name AS business_name
+           FROM stampies_loyalty.dynamic_counter_codes AS dc
+           JOIN stampies_loyalty.programs AS p ON p.id = dc.program_id
+           JOIN stampies_identity.merchants AS m ON m.id = dc.merchant_id
+           WHERE dc.code = $1 AND dc.expires_at > $2 AND p.status = 'active' AND m.status = 'active'`,
+          [code, now().toISOString()],
+        );
+        if (res.rows.length !== 1) {
+          return new Response(
+            `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>QR Code Expired - Stampies</title><style>body{font-family:system-ui,sans-serif;background:#F7F5F0;color:#141413;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}.card{background:#fff;border:1px solid #E5E2DA;border-radius:16px;padding:32px;max-width:420px;text-align:center}</style></head><body><div class="card"><h1>Counter QR Expired</h1><p>Ask the counter staff to refresh the check-in QR code and scan again.</p></div></body></html>`,
+            { status: 410, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+          );
+        }
+        const row = res.rows[0];
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: `${normalizedOrigin}/p/${encodeURIComponent(row.public_code)}?checkin=${encodeURIComponent(code)}`,
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+
+      // Durable Merchant Media Serving (GET /api/v1/media/:mediaId)
+      if (method === 'GET' && (match = /^\/api\/v1\/media\/([0-9a-f-]{36})$/i.exec(pathname))) {
+        const mediaId = match[1];
+        const res = await pool.query(
+          'SELECT content_type, bytes, sha256 FROM stampies_loyalty.media_assets WHERE id = $1',
+          [mediaId],
+        );
+        if (res.rows.length !== 1) {
+          return errorResponse(404, 'MEDIA_NOT_FOUND', 'Media asset not found.');
+        }
+        const asset = res.rows[0];
+        const etag = `"${asset.sha256}"`;
+        if (request.headers.get('if-none-match') === etag) {
+          return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'public, max-age=31536000, immutable' } });
+        }
+        return new Response(asset.bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': asset.content_type,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            ETag: etag,
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+
+      // Durable Merchant Media Upload (POST /api/v1/merchants/:businessId/media)
+      if (method === 'POST' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/media$/.exec(pathname))) {
+        const businessId = match[1];
+        const ctx = await requireAuth(request);
+        const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin']);
+        const body = await readJsonBody(request);
+        const kind = body.kind === 'strip' ? 'strip' : body.kind === 'logo' ? 'logo' : null;
+        if (!kind || typeof body.dataUrl !== 'string') {
+          return errorResponse(400, 'INVALID_MEDIA', 'kind (logo|strip) and base64 dataUrl are required.');
+        }
+        const dataMatch = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(body.dataUrl.trim());
+        if (!dataMatch) {
+          return errorResponse(400, 'INVALID_MEDIA_FORMAT', 'Only PNG, JPEG, or WebP base64 data URLs are supported.');
+        }
+        const contentType = dataMatch[1].toLowerCase();
+        const rawBytes = Buffer.from(dataMatch[2].replace(/\s+/g, ''), 'base64');
+        if (rawBytes.length < 16 || rawBytes.length > 524288) {
+          return errorResponse(400, 'INVALID_MEDIA_SIZE', 'Media file must be between 16 bytes and 512 KB.');
+        }
+        const sha = createHash('sha256').update(rawBytes).digest('hex');
+        const ins = await pool.query(
+          `INSERT INTO stampies_loyalty.media_assets (merchant_id, kind, content_type, bytes, sha256)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id, created_at`,
+          [merchant.id, kind, contentType, rawBytes, sha],
+        );
+        const id = ins.rows[0].id;
+        return jsonResponse({
+          id,
+          kind,
+          contentType,
+          bytes: rawBytes.length,
+          url: `${normalizedOrigin}/api/v1/media/${id}`,
+        }, 201);
+      }
+
       if (method === 'GET' && (match = /^\/api\/v1\/public\/programs\/([A-Za-z0-9_-]{8,64})$/.exec(pathname))) {
         const publicCode = match[1];
         const res = await pool.query(
@@ -1079,7 +1321,8 @@ export async function createPlatformServer({
       if (method === 'POST' && (match = /^\/api\/v1\/public\/programs\/([A-Za-z0-9_-]{8,64})\/enroll$/.exec(pathname))) {
         const publicCode = match[1];
         const body = await readJsonBody(request);
-        const customerName = body.customerName ? cleanText(body.customerName, 120) : null;
+        const rawName = body.customerName ?? body.name;
+        const customerName = rawName ? cleanText(rawName, 120) : null;
         const email = typeof body.email === 'string' && body.email.trim()
           ? (EMAIL_RE.test(body.email.trim()) ? body.email.trim().toLowerCase() : null)
           : null;
@@ -1095,6 +1338,10 @@ export async function createPlatformServer({
           return errorResponse(400, 'INVALID_BIRTHDAY', 'birthdayDay must be 1 to 31.');
         }
         const marketingOptIn = body.marketingOptIn === true;
+        const isTest = body.isTest === true;
+        const referralCode = typeof body.referralCode === 'string'
+          ? body.referralCode.trim().replace(/^#/, '').toUpperCase().slice(0, 16)
+          : null;
 
         const enrolled = await withTransaction(async (client) => {
           const progRes = await client.query(
@@ -1109,15 +1356,41 @@ export async function createPlatformServer({
             throw Object.assign(new Error('Program not found or not published.'), { status: 404, code: 'PROGRAM_NOT_FOUND' });
           }
           const prog = progRes.rows[0];
+          const at = now();
           const passId = 'stp_' + randomUUID().replaceAll('-', '');
           const passToken = randomBytes(32).toString('base64url');
           const tokenHash = hashToken(passToken);
+          const unsubToken = randomBytes(24).toString('base64url');
+          const unsubHash = hashToken(unsubToken);
+          const memberCode = randomBytes(4).toString('hex').slice(0, 6).toUpperCase();
+          const welcomeStamps = Math.max(0, Math.min(Number(prog.target) - 1, Number(prog.welcome_stamps ?? 0)));
+          const expiresAt = computeMemberExpiryIso(prog, at);
+
+          let referredById = null;
+          if (prog.referral_enabled && referralCode && !isTest) {
+            const refRes = await client.query(
+              `SELECT id FROM stampies_loyalty.memberships
+               WHERE merchant_id = $1 AND member_code = $2 AND status = 'active' AND is_test = false
+               LIMIT 1`,
+              [prog.merchant_id, referralCode],
+            );
+            if (refRes.rows.length === 1) {
+              referredById = refRes.rows[0].id;
+            }
+          }
+
           const memRes = await client.query(
             `INSERT INTO stampies_loyalty.memberships
-             (merchant_id, program_id, pass_id, customer_name, birthday_month, birthday_day, email, marketing_opt_in, preference_token_hash, card_token, source_version)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1)
+             (merchant_id, program_id, pass_id, member_code, balance, lifetime_stamps, is_test, expires_at,
+              referred_by_membership_id, customer_name, birthday_month, birthday_day, email, marketing_opt_in,
+              preference_token_hash, unsubscribe_token_hash, card_token, source_version)
+             VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 1)
              RETURNING *`,
-            [prog.merchant_id, prog.id, passId, customerName, birthdayMonth, birthdayDay, email, marketingOptIn, tokenHash, passToken],
+            [
+              prog.merchant_id, prog.id, passId, memberCode, welcomeStamps, isTest, expiresAt,
+              referredById, customerName, birthdayMonth, birthdayDay, email, marketingOptIn,
+              tokenHash, unsubHash, passToken,
+            ],
           );
           const mem = memRes.rows[0];
           await client.query(
@@ -1137,10 +1410,11 @@ export async function createPlatformServer({
           membership_status: enrolled.mem.status,
           program_logo_url: enrolled.prog.logo_url,
           merchant_logo_url: enrolled.prog.merchant_logo_url,
-        }, now());
+        }, now(), normalizedOrigin);
         return jsonResponse({
           passId: enrolled.passId,
           passToken: enrolled.passToken,
+          memberCode: enrolled.mem.member_code,
           cardUrl: `${normalizedOrigin}/card/${enrolled.passToken}`,
           ...grants,
           card,
@@ -1389,15 +1663,24 @@ export async function createPlatformServer({
           const body = await readJsonBody(request);
           const name = cleanText(body.name, 160);
           const address = cleanText(body.address || '', 240) || '';
+          const openingHours = body.openingHours ? cleanText(body.openingHours, 240) : null;
           const timeZone = body.timeZone || 'Australia/Sydney';
           if (!name || !isValidTimeZone(timeZone)) {
             return errorResponse(400, 'INVALID_LOCATION', 'Valid location name and timezone are required.');
           }
+          const quota = Math.max(1, Number(merchant.location_quota || 1));
+          const activeRes = await pool.query(
+            "SELECT COUNT(*)::int AS total FROM stampies_loyalty.locations WHERE merchant_id = $1 AND status = 'active' AND active = true",
+            [merchant.id],
+          );
+          if (Number(activeRes.rows[0].total) >= quota) {
+            return errorResponse(402, 'LOCATION_QUOTA_EXCEEDED', `Your plan allows up to ${quota} active location${quota === 1 ? '' : 's'}. Upgrade your location quota to add more.`);
+          }
           const code = `${slugify(name)}-${randomBytes(2).toString('hex')}`;
           const res = await pool.query(
-            `INSERT INTO stampies_loyalty.locations (merchant_id, code, name, address, latitude, longitude, time_zone, active, status)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'active') RETURNING *`,
-            [merchant.id, code, name, address, Number.isFinite(body.lat) ? body.lat : null, Number.isFinite(body.lng) ? body.lng : null, timeZone],
+            `INSERT INTO stampies_loyalty.locations (merchant_id, code, name, address, opening_hours, latitude, longitude, time_zone, active, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, 'active') RETURNING *`,
+            [merchant.id, code, name, address, openingHours, Number.isFinite(body.lat) ? body.lat : null, Number.isFinite(body.lng) ? body.lng : null, timeZone],
           );
           return jsonResponse({ location: formatLocation(res.rows[0]) }, 201);
         }
@@ -1412,12 +1695,13 @@ export async function createPlatformServer({
           `UPDATE stampies_loyalty.locations
            SET name = COALESCE($3, name),
                address = COALESCE($4, address),
-               latitude = COALESCE($5, latitude),
-               longitude = COALESCE($6, longitude),
-               time_zone = COALESCE($7, time_zone),
-               active = COALESCE($8, active),
-               status = CASE WHEN $8 IS FALSE THEN 'suspended' WHEN $8 IS TRUE THEN 'active' ELSE status END,
-               updated_at = $9
+               opening_hours = COALESCE($5, opening_hours),
+               latitude = COALESCE($6, latitude),
+               longitude = COALESCE($7, longitude),
+               time_zone = COALESCE($8, time_zone),
+               active = COALESCE($9, active),
+               status = CASE WHEN $9 IS FALSE THEN 'suspended' WHEN $9 IS TRUE THEN 'active' ELSE status END,
+               updated_at = $10
            WHERE merchant_id = $1 AND id = $2
            RETURNING *`,
           [
@@ -1425,6 +1709,7 @@ export async function createPlatformServer({
             locationId,
             body.name ? cleanText(body.name, 160) : null,
             body.address !== undefined ? String(body.address).slice(0, 240) : null,
+            body.openingHours !== undefined ? (body.openingHours ? String(body.openingHours).slice(0, 240) : '') : null,
             Number.isFinite(body.lat) ? body.lat : null,
             Number.isFinite(body.lng) ? body.lng : null,
             body.timeZone && isValidTimeZone(body.timeZone) ? body.timeZone : null,
@@ -1772,6 +2057,31 @@ export async function createPlatformServer({
             ? (body.expiryDays === null ? null : (Number.isInteger(Number(body.expiryDays)) && Number(body.expiryDays) >= 1 && Number(body.expiryDays) <= 3650 ? Number(body.expiryDays) : cur.expiry_days))
             : cur.expiry_days;
           const nextExpiryIso = has('expiryIso') ? optStr(body.expiryIso, 10) : has('expiryDate') ? optStr(body.expiryDate, 10) : cur.expiry_iso;
+          const validIcons = ['coffee', 'star', 'heart', 'croissant', 'scissors', 'dumbbell', 'burger', 'cocktail', 'paw', 'sparkle'];
+          const nextStampIcon = has('stampIcon') && validIcons.includes(body.stampIcon) ? body.stampIcon : (cur.stamp_icon || 'coffee');
+          const nextWelcome = has('welcomeStamps') && Number.isInteger(Number(body.welcomeStamps)) && Number(body.welcomeStamps) >= 0 && Number(body.welcomeStamps) <= 3
+            ? Number(body.welcomeStamps) : Number(cur.welcome_stamps ?? 0);
+          const nextMilestoneAt = has('milestoneAt')
+            ? (body.milestoneAt === null ? null : (Number.isInteger(Number(body.milestoneAt)) && Number(body.milestoneAt) >= 1 && Number(body.milestoneAt) < nextTarget ? Number(body.milestoneAt) : cur.milestone_at))
+            : cur.milestone_at;
+          const nextMilestoneReward = has('milestoneReward') ? optStr(body.milestoneReward, 160) : cur.milestone_reward;
+          const nextReferralEnabled = has('referralEnabled') && typeof body.referralEnabled === 'boolean' ? body.referralEnabled : Boolean(cur.referral_enabled);
+          const nextReferralBonus = has('referralBonusStamps') && Number.isInteger(Number(body.referralBonusStamps)) && Number(body.referralBonusStamps) >= 1 && Number(body.referralBonusStamps) <= 5
+            ? Number(body.referralBonusStamps) : Number(cur.referral_bonus_stamps ?? 1);
+          const nextDoubleDays = has('doubleStampDays')
+            ? (Array.isArray(body.doubleStampDays) ? body.doubleStampDays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : null)
+            : cur.double_stamp_days;
+          const nextDoubleStart = has('doubleStampStartHour')
+            ? (body.doubleStampStartHour === null ? null : Math.max(0, Math.min(23, Number(body.doubleStampStartHour))))
+            : cur.double_stamp_start_hour;
+          const nextDoubleEnd = has('doubleStampEndHour')
+            ? (body.doubleStampEndHour === null ? null : Math.max(1, Math.min(24, Number(body.doubleStampEndHour))))
+            : cur.double_stamp_end_hour;
+          const nextTerms = has('termsText') ? optStr(body.termsText, 1000) : cur.terms_text;
+          const nextAutoWelcome = has('autoWelcomeEnabled') && typeof body.autoWelcomeEnabled === 'boolean' ? body.autoWelcomeEnabled : (cur.auto_welcome_enabled !== false);
+          const nextAutoBday = has('autoBirthdayEnabled') && typeof body.autoBirthdayEnabled === 'boolean' ? body.autoBirthdayEnabled : Boolean(cur.auto_birthday_enabled);
+          const nextAutoWinback = has('autoWinbackEnabled') && typeof body.autoWinbackEnabled === 'boolean' ? body.autoWinbackEnabled : Boolean(cur.auto_winback_enabled);
+          const nextAutoExpiry = has('autoExpiryWarnEnabled') && typeof body.autoExpiryWarnEnabled === 'boolean' ? body.autoExpiryWarnEnabled : (cur.auto_expiry_warn_enabled !== false);
           let nextStatus = cur.status;
           if (has('status') && typeof body.status === 'string') {
             const rawStatus = body.status === 'published' ? 'active' : body.status;
@@ -1788,7 +2098,12 @@ export async function createPlatformServer({
                  custom_link_label = $15, custom_link_url = $16, geofence_enabled = $17,
                  geofence_message = $18, birthday_enabled = $19, birthday_reward = $20,
                  winback_enabled = $21, winback_days = $22, expiry_policy = $23,
-                 expiry_days = $24, expiry_iso = $25, status = $26, updated_at = $27
+                 expiry_days = $24, expiry_iso = $25, status = $26,
+                 stamp_icon = $27, welcome_stamps = $28, milestone_at = $29, milestone_reward = $30,
+                 referral_enabled = $31, referral_bonus_stamps = $32, double_stamp_days = $33,
+                 double_stamp_start_hour = $34, double_stamp_end_hour = $35, terms_text = $36,
+                 auto_welcome_enabled = $37, auto_birthday_enabled = $38,
+                 auto_winback_enabled = $39, auto_expiry_warn_enabled = $40, updated_at = $41
              WHERE merchant_id = $1 AND id = $2
              RETURNING *`,
             [
@@ -1796,7 +2111,10 @@ export async function createPlatformServer({
               nextColor, nextCover, nextLogo, nextPhoto, nextMenu, nextWifiSsid, nextWifiPass,
               nextFeedback, nextCustomLabel, nextCustomUrl, nextGeoEnabled, nextGeoMsg,
               nextBdayEnabled, nextBdayReward, nextWinbackEnabled, nextWinbackDays,
-              nextExpiryPolicy, nextExpiryDays, nextExpiryIso, nextStatus, now().toISOString(),
+              nextExpiryPolicy, nextExpiryDays, nextExpiryIso, nextStatus,
+              nextStampIcon, nextWelcome, nextMilestoneAt, nextMilestoneReward,
+              nextReferralEnabled, nextReferralBonus, nextDoubleDays, nextDoubleStart, nextDoubleEnd,
+              nextTerms, nextAutoWelcome, nextAutoBday, nextAutoWinback, nextAutoExpiry, now().toISOString(),
             ],
           );
 
@@ -1848,6 +2166,25 @@ export async function createPlatformServer({
         return jsonResponse({ program, shareUrl: program.shareUrl });
       }
 
+      // Print-Ready Counter Standee (A5/A6 tabletop QR tent)
+      if (method === 'GET' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/programs\/([0-9a-f-]{36})\/standee$/i.exec(pathname))) {
+        const [, businessId, programId] = match;
+        const ctx = await requireAuth(request);
+        const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'staff', 'viewer']);
+        const pRes = await pool.query('SELECT * FROM stampies_loyalty.programs WHERE merchant_id = $1 AND id = $2', [merchant.id, programId]);
+        if (pRes.rows.length !== 1) return errorResponse(404, 'PROGRAM_NOT_FOUND', 'Program not found.');
+        const p = pRes.rows[0];
+        const shareUrl = `${normalizedOrigin}/p/${p.public_code}`;
+        const qrSvg = renderQrSvg(shareUrl, `${merchant.name} loyalty card QR`);
+        const brandColor = HEX_COLOR_RE.test(p.brand_color || '') ? p.brand_color : '#154734';
+        const fg = accessiblePassColors(brandColor).foregroundHex;
+        const logoHtml = p.logo_url
+          ? `<img src="${escapeAttr(p.logo_url)}" alt="${escapeAttr(merchant.name)}" style="max-height:56px;max-width:180px;object-fit:contain;margin-bottom:12px"/>`
+          : '';
+        const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escapeHtml(merchant.name)} - Counter Standee</title><style>@page{size:A5 portrait;margin:10mm}body{font-family:system-ui,-apple-system,sans-serif;background:#F5F3EE;color:#141413;margin:0;padding:24px;display:flex;flex-direction:column;align-items:center}.no-print{margin-bottom:16px;display:flex;gap:10px}.btn{background:#154734;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer}.tent{width:148mm;min-height:200mm;background:#fff;border-radius:20px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.12);display:flex;flex-direction:column;border:1px solid #E5E2DA}.hero{background:${brandColor};color:${fg};padding:28px 24px;text-align:center}.kicker{font-size:11px;letter-spacing:.14em;text-transform:uppercase;opacity:.85;font-weight:700}.biz{font-size:28px;font-weight:800;margin:8px 0 6px}.reward{font-size:18px;font-weight:600;opacity:.95;margin:0}.body{padding:28px 24px;text-align:center;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}.qr{width:220px;height:220px;padding:14px;background:#fff;border:2px solid #E5E2DA;border-radius:18px;margin-bottom:18px}.cta{font-size:20px;font-weight:800;margin:0 0 6px}.sub{color:#57534E;font-size:14px;margin:0 0 18px}.badges{display:flex;gap:10px;justify-content:center;font-size:12px;font-weight:700;color:#141413}.badge{background:#F5F3EE;border:1px solid #E5E2DA;border-radius:999px;padding:6px 14px}.foot{padding:14px;text-align:center;font-size:11px;color:#78716C;border-top:1px solid #EFECE5}@media print{body{background:#fff;padding:0}.no-print{display:none}.tent{box-shadow:none;border:none}}</style></head><body><div class="no-print"><button class="btn" onclick="window.print()">Print A5 Counter Standee</button></div><div class="tent"><div class="hero">${logoHtml}<div class="kicker">DIGITAL LOYALTY CARD</div><div class="biz">${escapeHtml(merchant.name)}</div><p class="reward">Collect ${Number(p.target)} stamps -> ${escapeHtml(p.reward_text)}</p></div><div class="body"><div class="qr">${qrSvg}</div><h2 class="cta">Scan to Join in 10 Seconds</h2><p class="sub">No app download needed. Add straight to your phone wallet.</p><div class="badges"><span class="badge">Apple Wallet</span><span class="badge">Google Wallet</span></div></div><div class="foot">Powered by Stampies - ${escapeHtml(shareUrl)}</div></div></body></html>`;
+        return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+      }
+
       if (method === 'POST' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/counter-qr$/.exec(pathname))) {
         const businessId = match[1];
         const ctx = await requireAuth(request);
@@ -1874,7 +2211,10 @@ export async function createPlatformServer({
         );
         return jsonResponse({
           code,
-          url: `${normalizedOrigin}/p/${progRes.rows[0].public_code}?qr=${code}`,
+          kind,
+          url: kind === 'checkin'
+            ? `${normalizedOrigin}/c/${code}`
+            : `${normalizedOrigin}/p/${progRes.rows[0].public_code}?qr=${code}`,
           expiresAt,
         });
       }
@@ -1913,28 +2253,190 @@ export async function createPlatformServer({
       }
 
       // --- 5. Loyalty Counter Transactions ---
-      if (method === 'GET' && (match = /^\/api\/v1\/loyalty\/passes\/([A-Za-z0-9_-]{8,80})$/.exec(pathname))) {
-        const passLookup = match[1];
+      if (method === 'GET' && (match = /^\/api\/v1\/loyalty\/passes\/([A-Za-z0-9#_-]{6,80})$/.exec(pathname))) {
+        const passLookup = decodeURIComponent(match[1]);
         const businessId = searchParams.get('businessId') || '';
         const ctx = await requireAuth(request);
         const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'staff']);
         const byUuid = UUID_RE.test(passLookup);
+        const normalizedCode = passLookup.replace(/^#/, '').toUpperCase();
         const res = await pool.query(
           `SELECT m.*, m.id AS membership_id, m.status AS membership_status,
                   p.reward_text, p.target, p.time_zone, p.brand_color, p.cover_style,
+                  p.stamp_icon, p.milestone_at, p.milestone_reward, p.referral_enabled, p.referral_bonus_stamps,
                   p.logo_url AS program_logo_url, p.menu_url, p.feedback_url,
                   p.custom_link_label, p.custom_link_url, p.wifi_ssid, p.wifi_password, p.expiry_iso,
+                  p.expiry_policy, p.expiry_days, p.birthday_enabled, p.birthday_reward,
                   mer.business_id, mer.name AS business_name, mp.category, mp.logo_url AS merchant_logo_url,
                   EXISTS(SELECT 1 FROM stampies_wallet.apple_registration ar WHERE ar.serial = m.pass_id) AS has_wallet
            FROM stampies_loyalty.memberships AS m
            JOIN stampies_loyalty.programs AS p ON p.id = m.program_id
            JOIN stampies_identity.merchants AS mer ON mer.id = m.merchant_id
            LEFT JOIN stampies_identity.merchant_profiles AS mp ON mp.merchant_id = mer.id
-           WHERE m.merchant_id = $1 AND ${byUuid ? 'm.id = $2' : '(m.pass_id = $2 OR m.card_token = $2)'}`,
-          [merchant.id, passLookup],
+           WHERE m.merchant_id = $1 AND ${byUuid ? 'm.id = $2' : '(m.pass_id = $2 OR m.card_token = $2 OR upper(COALESCE(m.member_code, \'\')) = $3)'}`,
+          byUuid ? [merchant.id, passLookup] : [merchant.id, passLookup, normalizedCode],
         );
         if (res.rows.length !== 1) return errorResponse(404, 'PASS_NOT_FOUND', 'Pass not found.');
-        return jsonResponse({ pass: formatCustomerCard(res.rows[0], now()) });
+        return jsonResponse({ pass: formatCustomerCard(res.rows[0], now(), normalizedOrigin) });
+      }
+
+      if (method === 'GET' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/recent-events$/.exec(pathname))) {
+        const businessId = match[1];
+        const ctx = await requireAuth(request);
+        const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'staff']);
+        const limit = Math.max(1, Math.min(30, Number(searchParams.get('limit')) || 15));
+        const res = await pool.query(
+          `SELECT e.id, e.event_type, e.delta, e.method, e.previous_balance, e.next_balance, e.created_at,
+                  e.membership_id, e.actor_subject, m.pass_id, m.member_code, m.customer_name,
+                  l.name AS location_name, u.name AS staff_name,
+                  EXISTS(SELECT 1 FROM stampies_loyalty.events rev WHERE rev.reversed_event_id = e.id) AS is_reversed
+           FROM stampies_loyalty.events AS e
+           JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id
+           LEFT JOIN stampies_loyalty.locations AS l ON l.id = e.location_id
+           LEFT JOIN stampies_identity.users AS u ON u.id::text = e.actor_subject
+           WHERE e.merchant_id = $1
+           ORDER BY e.created_at DESC
+           LIMIT $2`,
+          [merchant.id, limit],
+        );
+        const nowMs = clock();
+        const isManager = ['owner', 'admin', 'manager'].includes(merchant.role);
+        return jsonResponse({
+          events: res.rows.map((r) => {
+            const ageMs = nowMs - new Date(r.created_at).getTime();
+            const canUndo = r.event_type === 'stamp' && !r.is_reversed && (ageMs <= 30000 || isManager);
+            return {
+              id: r.id,
+              kind: r.event_type,
+              delta: Number(r.delta ?? (Number(r.next_balance) - Number(r.previous_balance))),
+              method: r.method,
+              membershipId: r.membership_id,
+              passId: r.pass_id,
+              memberCode: r.member_code ?? null,
+              customerName: r.customer_name || 'Guest',
+              previousBalance: Number(r.previous_balance),
+              nextBalance: Number(r.next_balance),
+              locationName: r.location_name || null,
+              staffName: r.staff_name || 'Staff',
+              isReversed: Boolean(r.is_reversed),
+              canUndo,
+              createdAt: new Date(r.created_at).toISOString(),
+            };
+          }),
+        });
+      }
+
+      if (method === 'POST' && (match = /^\/api\/v1\/loyalty\/stamps\/([0-9a-f-]{36})\/undo$/i.exec(pathname))) {
+        const eventId = match[1];
+        const ctx = await requireAuth(request);
+        const body = await readJsonBody(request);
+        const businessId = body.businessId || '';
+        const reason = cleanText(body.reason || '', 200);
+        if (!BUSINESS_ID_RE.test(businessId)) {
+          return errorResponse(400, 'INVALID_UNDO', 'Valid businessId is required.');
+        }
+
+        const undoResult = await withTransaction(async (client) => {
+          const merchant = await requireMerchantRole(client, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'staff']);
+          const evRes = await client.query(
+            `SELECT e.*, m.balance AS cur_balance, m.rewards_available AS cur_rewards, m.pass_id, m.source_version,
+                    p.target, p.time_zone, p.expiry_iso
+             FROM stampies_loyalty.events AS e
+             JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id
+             JOIN stampies_loyalty.programs AS p ON p.id = m.program_id
+             WHERE e.merchant_id = $1 AND e.id = $2
+             FOR UPDATE OF m`,
+            [merchant.id, eventId],
+          );
+          if (evRes.rows.length !== 1) {
+            throw Object.assign(new Error('Stamp event not found.'), { status: 404, code: 'EVENT_NOT_FOUND' });
+          }
+          const orig = evRes.rows[0];
+          if (orig.event_type !== 'stamp') {
+            throw Object.assign(new Error('Only stamp events can be undone.'), { status: 409, code: 'CANNOT_UNDO' });
+          }
+          const alreadyRev = await client.query(
+            'SELECT 1 FROM stampies_loyalty.events WHERE reversed_event_id = $1 LIMIT 1',
+            [eventId],
+          );
+          if (alreadyRev.rows.length > 0) {
+            throw Object.assign(new Error('This stamp has already been undone.'), { status: 409, code: 'ALREADY_UNDONE' });
+          }
+          const at = now();
+          const ageMs = at.getTime() - new Date(orig.created_at).getTime();
+          const isManager = ['owner', 'admin', 'manager'].includes(merchant.role);
+          if (ageMs > 30000) {
+            if (!isManager) {
+              throw Object.assign(new Error('Staff can only undo a stamp within 30 seconds. Ask a manager to reverse it.'), { status: 403, code: 'UNDO_WINDOW_EXPIRED' });
+            }
+            if (!reason) {
+              throw Object.assign(new Error('A reason is required to reverse a stamp after 30 seconds.'), { status: 400, code: 'REASON_REQUIRED' });
+            }
+          }
+
+          const target = Number(orig.target);
+          const stampDelta = Math.max(1, Number(orig.delta || (Number(orig.next_balance) - Number(orig.previous_balance)) || 1));
+          const curTotal = Number(orig.cur_rewards || 0) * target + Number(orig.cur_balance || 0);
+          const nextTotal = Math.max(0, curTotal - stampDelta);
+          const nextRewards = Math.floor(nextTotal / target);
+          const nextBalance = nextTotal % target;
+          const day = localDayString(at, orig.time_zone || 'Australia/Sydney');
+          const undoKey = `undo-${eventId.replace(/-/g, '').slice(0, 24)}`;
+          const undoDigest = createHash('sha256').update(JSON.stringify(['undo', eventId, ctx.user.id])).digest('hex');
+
+          const revRes = await client.query(
+            `INSERT INTO stampies_loyalty.events
+             (merchant_id, membership_id, location_id, event_type, delta, reversed_event_id, request_key, request_digest,
+              previous_balance, next_balance, local_day, actor_issuer, actor_subject, method, audit_reason, created_at)
+             VALUES ($1,$2,$3,'undo',$4,$5,$6,$7,$8,$9,$10,$11,$12,'Staff',$13,$14)
+             RETURNING id`,
+            [
+              merchant.id, orig.membership_id, orig.location_id, -stampDelta, eventId, undoKey, undoDigest,
+              Number(orig.cur_balance), nextBalance, day, oidcIssuer.issuer, ctx.user.id,
+              reason || 'Counter undo within 30s', at.toISOString(),
+            ],
+          );
+
+          const nextVersion = Number(orig.source_version || 1) + 1;
+          await client.query(
+            `UPDATE stampies_loyalty.memberships
+             SET balance = $2,
+                 rewards_available = $3,
+                 lifetime_stamps = GREATEST(0, lifetime_stamps - $4),
+                 total_visits = GREATEST(0, total_visits - 1),
+                 source_version = $5,
+                 updated_at = $6
+             WHERE id = $1`,
+            [orig.membership_id, nextBalance, nextRewards, stampDelta, nextVersion, at.toISOString()],
+          );
+
+          await client.query(
+            `INSERT INTO stampies_loyalty.wallet_projection_outbox
+             (merchant_id, membership_id, pass_id, source_version, event_type, change_message)
+             VALUES ($1, $2, $3, $4, 'undo', 'Stamp adjusted: %@')`,
+            [merchant.id, orig.membership_id, orig.pass_id, nextVersion],
+          );
+
+          await writeAuditLog(client, {
+            merchantId: merchant.id,
+            actorUserId: ctx.user.id,
+            actorRole: merchant.role,
+            action: 'loyalty.stamp.undo',
+            targetType: 'membership',
+            targetId: orig.membership_id,
+            details: { reversedEventId: eventId, delta: -stampDelta, reason: reason || 'Counter undo' },
+          });
+
+          return {
+            undoEventId: revRes.rows[0].id,
+            reversedEventId: eventId,
+            balance: nextBalance,
+            rewardsAvailable: nextRewards,
+            target,
+          };
+        });
+
+        return jsonResponse({ undo: undoResult });
       }
 
       if (method === 'POST' && (pathname === '/api/v1/loyalty/stamps' || pathname === '/api/v1/loyalty/redemptions')) {
@@ -1942,13 +2444,13 @@ export async function createPlatformServer({
         const ctx = await requireAuth(request);
         const idempotencyKey = request.headers.get('idempotency-key') || '';
         if (!IDEMPOTENCY_RE.test(idempotencyKey)) {
-          return errorResponse(400, 'INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key header (8-100 URL-safe chars) is required.');
+          return errorResponse(400, 'INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key header (16-100 URL-safe chars) is required.');
         }
         const body = await readJsonBody(request);
         const { businessId, membershipId, passId, locationId, auditReason } = body;
         const stampMethod = body.method && ['QR', 'Staff', 'NFC'].includes(body.method) ? body.method : 'QR';
         const stampCount = isStamp ? (body.count !== undefined ? Number(body.count) : 1) : 1;
-        const redeemKind = !isStamp && body.kind === 'birthday' ? 'birthday' : 'reward';
+        const redeemKind = !isStamp && ['birthday', 'milestone'].includes(body.kind) ? body.kind : 'reward';
         if (!BUSINESS_ID_RE.test(businessId || '') || !UUID_RE.test(locationId || '') ||
             (!UUID_RE.test(membershipId || '') && typeof passId !== 'string') ||
             !Number.isInteger(stampCount) || stampCount < 1 || stampCount > 10) {
@@ -1967,7 +2469,7 @@ export async function createPlatformServer({
 
           const memLookupSql = UUID_RE.test(membershipId || '')
             ? 'SELECT * FROM stampies_loyalty.memberships WHERE merchant_id = $1 AND id = $2 FOR UPDATE'
-            : 'SELECT * FROM stampies_loyalty.memberships WHERE merchant_id = $1 AND pass_id = $2 FOR UPDATE';
+            : 'SELECT * FROM stampies_loyalty.memberships WHERE merchant_id = $1 AND (pass_id = $2 OR upper(COALESCE(member_code, \'\')) = upper(replace($2, \'#\', \'\'))) FOR UPDATE';
           const memRes = await client.query(memLookupSql, [merchant.id, UUID_RE.test(membershipId || '') ? membershipId : passId]);
           if (memRes.rows.length !== 1 || memRes.rows[0].status !== 'active') {
             throw Object.assign(new Error('Pass is not available.'), { status: 404, code: 'PASS_UNAVAILABLE' });
@@ -1988,7 +2490,7 @@ export async function createPlatformServer({
             .digest('hex');
 
           const existing = await client.query(
-            'SELECT id, event_type, request_digest, next_balance FROM stampies_loyalty.events WHERE membership_id = $1 AND request_key = $2',
+            'SELECT id, event_type, request_digest, next_balance, delta FROM stampies_loyalty.events WHERE membership_id = $1 AND request_key = $2',
             [card.id, idempotencyKey],
           );
           const at = now();
@@ -2000,34 +2502,42 @@ export async function createPlatformServer({
               throw Object.assign(new Error('Idempotency key reused for a different transaction.'), { status: 409, code: 'IDEMPOTENCY_CONFLICT' });
             }
             const bal = Number(ev.next_balance);
+            const banked = Number(card.rewards_available || 0);
             const state = derivePassState({ stamps: bal, target: Number(program.target), expiryIso: program.expiry_iso ?? undefined, todayIso: day });
             return {
               eventId: ev.id,
               duplicate: true,
               balance: bal,
               target: Number(program.target),
-              rewardAvailable: bal >= Number(program.target),
-              state,
+              rewardsAvailable: banked,
+              rewardAvailable: banked > 0 || bal >= Number(program.target),
+              state: banked > 0 ? 'reward_ready' : state,
               walletQueued: false,
             };
           }
 
           const previous = Number(card.balance);
           const target = Number(program.target);
-          let next;
+          let nextRewardsAvailable = Number(card.rewards_available || 0);
+          let earnedRewards = 0;
+          let doubleStampApplied = false;
+          let effectiveCount = stampCount;
+          let referralAwarded = false;
+          let next = previous;
+          let delta = 0;
+          let nextMilestoneClaimed = card.milestone_claimed_cycle ?? null;
+          let nextExpiresAt = card.expires_at ?? null;
+
           if (isStamp) {
-            if (previous >= target) {
-              throw Object.assign(new Error('Reward is ready and must be redeemed before stamping again.'), { status: 409, code: 'REWARD_READY' });
-            }
             const dailyRes = await client.query(
-              "SELECT COUNT(*)::int AS total FROM stampies_loyalty.events WHERE membership_id = $1 AND event_type = 'stamp' AND local_day = $2",
+              "SELECT COUNT(*)::int AS total FROM stampies_loyalty.events WHERE membership_id = $1 AND event_type = 'stamp' AND local_day = $2 AND NOT EXISTS (SELECT 1 FROM stampies_loyalty.events rev WHERE rev.reversed_event_id = stampies_loyalty.events.id)",
               [card.id, day],
             );
             if (Number(dailyRes.rows[0].total) >= Number(program.daily_limit)) {
               throw Object.assign(new Error('Daily stamp limit reached for this card.'), { status: 429, code: 'DAILY_LIMIT' });
             }
             const recentRes = await client.query(
-              "SELECT created_at FROM stampies_loyalty.events WHERE membership_id = $1 AND event_type = 'stamp' ORDER BY created_at DESC LIMIT 1",
+              "SELECT created_at FROM stampies_loyalty.events WHERE membership_id = $1 AND event_type = 'stamp' AND NOT EXISTS (SELECT 1 FROM stampies_loyalty.events rev WHERE rev.reversed_event_id = stampies_loyalty.events.id) ORDER BY created_at DESC LIMIT 1",
               [card.id],
             );
             if (recentRes.rows.length === 1) {
@@ -2042,64 +2552,167 @@ export async function createPlatformServer({
                 });
               }
             }
-            next = Math.min(target, previous + stampCount);
+            doubleStampApplied = isDoubleStampActive(program, at);
+            effectiveCount = doubleStampApplied ? stampCount * 2 : stampCount;
+            const totalStamps = previous + effectiveCount;
+            earnedRewards = Math.floor(totalStamps / target);
+            next = totalStamps % target;
+            nextRewardsAvailable += earnedRewards;
+            delta = effectiveCount;
+            if ((program.expiry_policy || 'none') === 'rolling_days') {
+              nextExpiresAt = computeMemberExpiryIso(program, at);
+            }
           } else {
             if (redeemKind === 'birthday') {
               if (!program.birthday_enabled) {
                 throw Object.assign(new Error('Birthday rewards are not enabled for this program.'), { status: 409, code: 'BIRTHDAY_DISABLED' });
               }
-              const year = at.getUTCFullYear();
+              if (!Number.isInteger(card.birthday_month) || !Number.isInteger(card.birthday_day)) {
+                throw Object.assign(new Error('Customer has not set their birthday on this card.'), { status: 409, code: 'BIRTHDAY_NOT_SET' });
+              }
+              const todayStr = localDayString(at, program.time_zone || 'Australia/Sydney');
+              const [yr, mm, dd] = todayStr.split('-').map(Number);
+              const todayUtc = Date.UTC(yr, mm - 1, dd);
+              const bdayThisYear = Date.UTC(yr, card.birthday_month - 1, card.birthday_day);
+              const bdayPrevYear = Date.UTC(yr - 1, card.birthday_month - 1, card.birthday_day);
+              const bdayNextYear = Date.UTC(yr + 1, card.birthday_month - 1, card.birthday_day);
+              const minDiffDays = Math.min(
+                Math.abs(todayUtc - bdayThisYear),
+                Math.abs(todayUtc - bdayPrevYear),
+                Math.abs(todayUtc - bdayNextYear),
+              ) / (24 * 60 * 60 * 1000);
+              if (minDiffDays > 3) {
+                throw Object.assign(new Error('Birthday treat can only be redeemed within 3 days of the customer birthday.'), { status: 409, code: 'NOT_BIRTHDAY_WINDOW' });
+              }
+              const year = yr;
               if (card.birthday_redeemed_year === year) {
                 throw Object.assign(new Error('Birthday reward already redeemed this year.'), { status: 409, code: 'BIRTHDAY_ALREADY_REDEEMED' });
               }
               next = previous;
+              delta = 0;
+            } else if (redeemKind === 'milestone') {
+              const milestoneAt = program.milestone_at ? Number(program.milestone_at) : null;
+              const currentCycle = Number(card.rewards_redeemed || 0);
+              if (!milestoneAt || previous < milestoneAt) {
+                throw Object.assign(new Error('Customer has not reached the milestone stamp yet.'), { status: 409, code: 'MILESTONE_NOT_READY' });
+              }
+              if (card.milestone_claimed_cycle === currentCycle) {
+                throw Object.assign(new Error('Milestone reward already claimed for this card cycle.'), { status: 409, code: 'MILESTONE_ALREADY_CLAIMED' });
+              }
+              next = previous;
+              delta = 0;
+              nextMilestoneClaimed = currentCycle;
             } else {
-              if (previous < target) {
+              if (nextRewardsAvailable > 0) {
+                nextRewardsAvailable -= 1;
+                next = previous;
+                delta = -target;
+              } else if (previous >= target) {
+                next = previous - target;
+                delta = -target;
+              } else {
                 throw Object.assign(new Error('Card has not reached the reward target yet.'), { status: 409, code: 'REWARD_NOT_READY' });
               }
-              next = 0;
             }
           }
 
           const evRes = await client.query(
             `INSERT INTO stampies_loyalty.events
-             (merchant_id, membership_id, location_id, event_type, request_key, request_digest,
+             (merchant_id, membership_id, location_id, event_type, delta, request_key, request_digest,
               previous_balance, next_balance, local_day, actor_issuer, actor_subject, method, audit_reason, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
              RETURNING id`,
             [
-              merchant.id, card.id, locationId, kind, idempotencyKey, reqDigest,
+              merchant.id, card.id, locationId, kind, delta, idempotencyKey, reqDigest,
               previous, next, day, oidcIssuer.issuer, ctx.user.id, stampMethod,
               auditReason ? String(auditReason).slice(0, 200) : null, at.toISOString(),
             ],
           );
 
+          // Referral First-Scan Bonus: award both referee and referrer on first real stamp.
+          let referralBonusForCard = 0;
+          if (isStamp && card.referred_by_membership_id && !card.referral_awarded_at && program.referral_enabled && !card.is_test) {
+            const bonus = Math.max(1, Math.min(5, Number(program.referral_bonus_stamps || 1)));
+            const refRes = await client.query(
+              'SELECT * FROM stampies_loyalty.memberships WHERE id = $1 AND merchant_id = $2 AND status = $3 FOR UPDATE',
+              [card.referred_by_membership_id, merchant.id, 'active'],
+            );
+            if (refRes.rows.length === 1) {
+              const referrer = refRes.rows[0];
+              const refPrev = Number(referrer.balance);
+              const refTotal = refPrev + bonus;
+              const refEarned = Math.floor(refTotal / target);
+              const refNext = refTotal % target;
+              const refNextRewards = Number(referrer.rewards_available || 0) + refEarned;
+              const refVer = Number(referrer.source_version || 1) + 1;
+              await client.query(
+                `UPDATE stampies_loyalty.memberships
+                 SET balance = $2, rewards_available = $3, lifetime_stamps = lifetime_stamps + $4, source_version = $5, updated_at = $6
+                 WHERE id = $1`,
+                [referrer.id, refNext, refNextRewards, bonus, refVer, at.toISOString()],
+              );
+              await client.query(
+                `INSERT INTO stampies_loyalty.events
+                 (merchant_id, membership_id, location_id, event_type, delta, request_key, request_digest,
+                  previous_balance, next_balance, local_day, actor_issuer, actor_subject, method, audit_reason, created_at)
+                 VALUES ($1,$2,$3,'referral',$4,$5,$6,$7,$8,$9,$10,$11,'Staff','Referral bonus',$12)`,
+                [
+                  merchant.id, referrer.id, locationId, bonus,
+                  `ref-r-${card.id.replace(/-/g, '').slice(0, 24)}`,
+                  createHash('sha256').update(`ref-r-${card.id}`).digest('hex'),
+                  refPrev, refNext, day, oidcIssuer.issuer, ctx.user.id, at.toISOString(),
+                ],
+              );
+              await client.query(
+                `INSERT INTO stampies_loyalty.wallet_projection_outbox
+                 (merchant_id, membership_id, pass_id, source_version, event_type, change_message)
+                 VALUES ($1, $2, $3, $4, 'stamp', $5)`,
+                [merchant.id, referrer.id, referrer.pass_id, refVer, `Referral bonus! +${bonus} stamp${bonus === 1 ? '' : 's'}: %@`],
+              );
+              const cardWithRefTotal = next + bonus;
+              const extraRefRewards = Math.floor(cardWithRefTotal / target);
+              next = cardWithRefTotal % target;
+              nextRewardsAvailable += extraRefRewards;
+              earnedRewards += extraRefRewards;
+              referralBonusForCard = bonus;
+              referralAwarded = true;
+            }
+          }
+
           const nextVersion = Number(card.source_version || 1) + 1;
           await client.query(
             `UPDATE stampies_loyalty.memberships
              SET balance = $2,
-                 lifetime_stamps = lifetime_stamps + $3,
-                 rewards_redeemed = rewards_redeemed + $4,
-                 source_version = $5,
-                 last_visit_at = $6,
-                 total_visits = total_visits + $7,
-                 birthday_redeemed_year = COALESCE($8, birthday_redeemed_year),
-                 updated_at = $6
+                 rewards_available = $3,
+                 lifetime_stamps = lifetime_stamps + $4,
+                 rewards_redeemed = rewards_redeemed + $5,
+                 source_version = $6,
+                 last_visit_at = $7,
+                 total_visits = total_visits + $8,
+                 birthday_redeemed_year = COALESCE($9, birthday_redeemed_year),
+                 milestone_claimed_cycle = $10,
+                 expires_at = $11,
+                 referral_awarded_at = CASE WHEN $12 THEN $7 ELSE referral_awarded_at END,
+                 updated_at = $7
              WHERE id = $1`,
             [
               card.id,
               next,
-              isStamp ? (next - previous) : 0,
-              !isStamp ? 1 : 0,
+              nextRewardsAvailable,
+              isStamp ? (effectiveCount + referralBonusForCard) : 0,
+              (!isStamp && redeemKind === 'reward') ? 1 : 0,
               nextVersion,
               at.toISOString(),
               isStamp ? 1 : 0,
-              (!isStamp && redeemKind === 'birthday') ? at.getUTCFullYear() : null,
+              (!isStamp && redeemKind === 'birthday') ? Number(localDayString(at, program.time_zone || 'Australia/Sydney').slice(0, 4)) : null,
+              nextMilestoneClaimed,
+              nextExpiresAt,
+              referralAwarded,
             ],
           );
 
           const changeMsg = isStamp
-            ? (next >= target ? 'Reward ready! %@' : 'Stamps updated: %@')
+            ? (nextRewardsAvailable > 0 ? 'Reward ready! %@' : doubleStampApplied ? 'Double stamps! %@' : 'Stamps updated: %@')
             : 'Reward redeemed! %@';
           await client.query(
             `INSERT INTO stampies_loyalty.wallet_projection_outbox
@@ -2115,16 +2728,23 @@ export async function createPlatformServer({
             action: isStamp ? 'loyalty.stamp' : 'loyalty.redeem',
             targetType: 'membership',
             targetId: card.id,
-            details: { previous, next, method: stampMethod, kind: redeemKind },
+            details: { previous, next, delta, rewardsAvailable: nextRewardsAvailable, doubleStampApplied, referralAwarded, method: stampMethod, kind: redeemKind },
           });
 
-          const state = derivePassState({ stamps: next, target, expiryIso: program.expiry_iso ?? undefined, todayIso: day });
+          const state = nextRewardsAvailable > 0
+            ? 'reward_ready'
+            : derivePassState({ stamps: next, target, expiryIso: program.expiry_iso ?? undefined, todayIso: day });
           return {
             eventId: evRes.rows[0].id,
             duplicate: false,
             balance: next,
             target,
-            rewardAvailable: next >= target,
+            effectiveCount: isStamp ? effectiveCount : 0,
+            earnedRewards,
+            rewardsAvailable: nextRewardsAvailable,
+            doubleStampApplied,
+            referralAwarded,
+            rewardAvailable: nextRewardsAvailable > 0 || next >= target,
             state,
             walletQueued: true,
           };
@@ -2193,13 +2813,14 @@ export async function createPlatformServer({
           eventFilter += ` AND e.location_id = $${eventParams.length}`;
         }
 
-        const [summaryRes, activeRes, splitRes, seriesRes, recentRes] = await Promise.all([
+        const [summaryRes, activeRes, splitRes, seriesRes, recentRes, peakRes, staffRes] = await Promise.all([
           pool.query(
             `SELECT
-               COALESCE(SUM(CASE WHEN e.event_type = 'stamp' THEN GREATEST(1, e.next_balance - e.previous_balance) ELSE 0 END), 0)::int AS stamps_given,
+               COALESCE(SUM(CASE WHEN e.event_type = 'stamp' THEN GREATEST(1, COALESCE(e.delta, e.next_balance - e.previous_balance)) ELSE 0 END), 0)::int AS stamps_given,
                COUNT(*) FILTER (WHERE e.event_type = 'redeem')::int AS redemption_count,
                COUNT(DISTINCT e.membership_id)::int AS unique_visitors
              FROM stampies_loyalty.events AS e
+             JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id AND COALESCE(m.is_test, false) = false
              ${eventFilter}`,
             eventParams,
           ),
@@ -2209,36 +2830,62 @@ export async function createPlatformServer({
                COUNT(*) FILTER (WHERE total_visits >= 2)::int AS repeat_visitors,
                COUNT(*) FILTER (WHERE total_visits >= 1)::int AS total_visitors
              FROM stampies_loyalty.memberships
-             WHERE merchant_id = $1`,
+             WHERE merchant_id = $1 AND COALESCE(is_test, false) = false`,
             [merchant.id],
           ),
           pool.query(
             `SELECT e.method, COUNT(*)::int AS total
              FROM stampies_loyalty.events AS e
+             JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id AND COALESCE(m.is_test, false) = false
              ${eventFilter} AND e.event_type = 'stamp'
              GROUP BY e.method`,
             eventParams,
           ),
           pool.query(
             `SELECT to_char(e.local_day, 'YYYY-MM-DD') AS date,
-                    COALESCE(SUM(GREATEST(1, e.next_balance - e.previous_balance)), 0)::int AS stamps
+                    COALESCE(SUM(GREATEST(1, COALESCE(e.delta, e.next_balance - e.previous_balance))), 0)::int AS stamps
              FROM stampies_loyalty.events AS e
+             JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id AND COALESCE(m.is_test, false) = false
              ${eventFilter} AND e.event_type = 'stamp'
              GROUP BY e.local_day
              ORDER BY e.local_day ASC`,
             eventParams,
           ),
           pool.query(
-            `SELECT e.id, e.event_type, e.method, e.previous_balance, e.next_balance, e.created_at,
-                    e.membership_id, m.pass_id, m.customer_name, l.name AS location_name,
+            `SELECT e.id, e.event_type, e.delta, e.method, e.previous_balance, e.next_balance, e.created_at,
+                    e.membership_id, m.pass_id, m.member_code, m.customer_name, l.name AS location_name,
                     u.name AS staff_name
              FROM stampies_loyalty.events AS e
-             JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id
+             JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id AND COALESCE(m.is_test, false) = false
              JOIN stampies_loyalty.locations AS l ON l.id = e.location_id
              LEFT JOIN stampies_identity.users AS u ON u.id::text = e.actor_subject
              ${eventFilter}
              ORDER BY e.created_at DESC
              LIMIT 20`,
+            eventParams,
+          ),
+          pool.query(
+            `SELECT EXTRACT(HOUR FROM e.created_at AT TIME ZONE COALESCE(l.time_zone, 'Australia/Sydney'))::int AS hour,
+                    COUNT(*)::int AS stamps
+             FROM stampies_loyalty.events AS e
+             JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id AND COALESCE(m.is_test, false) = false
+             JOIN stampies_loyalty.locations AS l ON l.id = e.location_id
+             ${eventFilter} AND e.event_type = 'stamp'
+             GROUP BY 1
+             ORDER BY 1 ASC`,
+            eventParams,
+          ),
+          pool.query(
+            `SELECT COALESCE(u.name, 'Staff') AS staff_name, e.actor_subject AS staff_id,
+                    COUNT(*) FILTER (WHERE e.event_type = 'stamp')::int AS stamps,
+                    COUNT(*) FILTER (WHERE e.event_type = 'redeem')::int AS redemptions
+             FROM stampies_loyalty.events AS e
+             JOIN stampies_loyalty.memberships AS m ON m.id = e.membership_id AND COALESCE(m.is_test, false) = false
+             LEFT JOIN stampies_identity.users AS u ON u.id::text = e.actor_subject
+             ${eventFilter} AND e.event_type IN ('stamp', 'redeem')
+             GROUP BY 1, 2
+             ORDER BY stamps DESC
+             LIMIT 10`,
             eventParams,
           ),
         ]);
@@ -2248,6 +2895,11 @@ export async function createPlatformServer({
         const split = { QR: 0, Staff: 0, NFC: 0 };
         for (const r of splitRes.rows) {
           if (r.method in split) split[r.method] = Number(r.total);
+        }
+        const peakHours = Array.from({ length: 24 }, (_, hour) => ({ hour, stamps: 0 }));
+        for (const r of peakRes.rows) {
+          const h = Number(r.hour);
+          if (h >= 0 && h < 24) peakHours[h].stamps = Number(r.stamps);
         }
         const repeatRate = Number(a.total_visitors) > 0
           ? Number((Number(a.repeat_visitors) / Number(a.total_visitors)).toFixed(4))
@@ -2265,16 +2917,25 @@ export async function createPlatformServer({
           redemptionCount: Number(s.redemption_count),
           redemptionRate,
           split,
+          peakHours,
+          staffLeaderboard: staffRes.rows.map((r) => ({
+            staffId: r.staff_id,
+            staffName: r.staff_name,
+            stamps: Number(r.stamps),
+            redemptions: Number(r.redemptions),
+          })),
           series: seriesRes.rows.map((r) => ({ label: r.date.slice(5), date: r.date, stamps: Number(r.stamps) })),
           recent: recentRes.rows.map((r) => ({
             id: r.id,
             kind: r.event_type,
             type: r.event_type,
+            delta: Number(r.delta ?? (Number(r.next_balance) - Number(r.previous_balance))),
             method: r.method,
             membershipId: r.membership_id,
             previousBalance: Number(r.previous_balance),
             nextBalance: Number(r.next_balance),
             passId: r.pass_id,
+            memberCode: r.member_code ?? null,
             customerName: r.customer_name || 'Guest',
             locationName: r.location_name,
             staffName: r.staff_name || 'Staff',
@@ -2286,24 +2947,30 @@ export async function createPlatformServer({
       if (method === 'GET' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/customers$/.exec(pathname))) {
         const businessId = match[1];
         const ctx = await requireAuth(request);
-        const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'viewer']);
-        const q = (searchParams.get('q') || '').trim().toLowerCase();
+        const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'staff', 'viewer']);
+        const q = (searchParams.get('q') || '').trim().toLowerCase().replace(/^#/, '');
         const filter = searchParams.get('filter') || 'all';
+        const includeTest = searchParams.get('includeTest') === 'true';
         const params = [merchant.id];
         let where = 'WHERE m.merchant_id = $1';
+        if (!includeTest) {
+          where += ' AND COALESCE(m.is_test, false) = false';
+        }
         if (q) {
           params.push(`%${q}%`);
-          where += ` AND (lower(COALESCE(m.customer_name, '')) LIKE $${params.length} OR lower(m.pass_id) LIKE $${params.length} OR lower(COALESCE(m.email, '')) LIKE $${params.length})`;
+          where += ` AND (lower(COALESCE(m.customer_name, '')) LIKE $${params.length} OR lower(m.pass_id) LIKE $${params.length} OR lower(COALESCE(m.member_code, '')) LIKE $${params.length} OR lower(COALESCE(m.email, '')) LIKE $${params.length})`;
         }
-        if (filter === 'reward-ready') where += ' AND m.balance >= p.target';
-        if (filter === 'lapsed') where += ` AND (m.last_visit_at IS NULL OR m.last_visit_at < now() - interval '30 days')`;
-        if (filter === 'birthdays') where += ` AND m.birthday_month = ${now().getUTCMonth() + 1}`;
+        if (filter === 'reward-ready') where += ' AND (COALESCE(m.rewards_available, 0) > 0 OR m.balance >= p.target)';
+        if (filter === 'lapsed') where += ` AND (m.last_visit_at IS NULL OR m.last_visit_at < now() - make_interval(days => GREATEST(1, COALESCE(p.winback_days, 30))))`;
+        if (filter === 'birthdays') where += ` AND m.birthday_month = EXTRACT(MONTH FROM (now() AT TIME ZONE COALESCE(p.time_zone, 'Australia/Sydney')))::int`;
         if (filter === 'opted-in') where += ' AND m.marketing_opt_in = true';
+        if (filter === 'vip') where += ' AND m.lifetime_stamps >= p.target';
+        if (filter === 'new') where += " AND m.created_at >= now() - interval '7 days'";
 
         const res = await pool.query(
-          `SELECT m.id, m.pass_id, m.customer_name, m.email, m.birthday_month, m.birthday_day,
-                  m.marketing_opt_in, m.balance, m.lifetime_stamps, m.rewards_redeemed,
-                  m.total_visits, m.last_visit_at, m.status, m.created_at,
+          `SELECT m.id, m.pass_id, m.member_code, m.customer_name, m.email, m.birthday_month, m.birthday_day,
+                  m.marketing_opt_in, m.balance, m.rewards_available, m.lifetime_stamps, m.rewards_redeemed,
+                  m.total_visits, m.last_visit_at, m.status, m.is_test, m.expires_at, m.staff_notes, m.created_at,
                   p.target, p.reward_text, p.time_zone, p.expiry_iso
            FROM stampies_loyalty.memberships AS m
            JOIN stampies_loyalty.programs AS p ON p.id = m.program_id
@@ -2318,18 +2985,22 @@ export async function createPlatformServer({
             const tz = r.time_zone || 'Australia/Sydney';
             const bal = Number(r.balance);
             const tgt = Number(r.target);
+            const banked = Number(r.rewards_available || 0);
             const computedState = r.status === 'blocked'
               ? 'expired'
-              : derivePassState({
-                  stamps: bal,
-                  target: tgt,
-                  expiryIso: r.expiry_iso ?? undefined,
-                  todayIso: localDayString(nowDate, tz),
-                });
+              : banked > 0
+                ? 'reward_ready'
+                : derivePassState({
+                    stamps: bal,
+                    target: tgt,
+                    expiryIso: r.expiry_iso ?? undefined,
+                    todayIso: localDayString(nowDate, tz),
+                  });
             return {
               id: r.id,
               membershipId: r.id,
               passId: r.pass_id,
+              memberCode: r.member_code ?? null,
               customerName: r.customer_name,
               email: r.email,
               birthdayMonth: r.birthday_month,
@@ -2339,22 +3010,40 @@ export async function createPlatformServer({
               balance: bal,
               stamps: bal,
               target: tgt,
+              rewardsAvailable: banked,
               state: computedState,
-              rewardReady: r.status === 'active' && bal >= tgt,
+              rewardReady: r.status === 'active' && (banked > 0 || bal >= tgt),
               lifetimeStamps: Number(r.lifetime_stamps),
               rewardsRedeemed: Number(r.rewards_redeemed),
               totalVisits: Number(r.total_visits),
               lastVisitAt: r.last_visit_at ? new Date(r.last_visit_at).toISOString() : null,
+              expiresAt: r.expires_at ? new Date(r.expires_at).toISOString() : null,
+              staffNotes: r.staff_notes ?? null,
+              isTest: Boolean(r.is_test),
               status: r.status,
             };
           }),
         });
       }
 
+      if (method === 'PATCH' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/customers\/([0-9a-f-]{36})\/notes$/i.exec(pathname))) {
+        const [, businessId, membershipId] = match;
+        const ctx = await requireAuth(request);
+        const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'staff']);
+        const body = await readJsonBody(request);
+        const notes = body.staffNotes === null || body.staffNotes === '' ? null : cleanText(String(body.staffNotes || ''), 500);
+        const res = await pool.query(
+          'UPDATE stampies_loyalty.memberships SET staff_notes = $3, updated_at = $4 WHERE merchant_id = $1 AND id = $2 RETURNING id, staff_notes',
+          [merchant.id, membershipId, notes, now().toISOString()],
+        );
+        if (res.rows.length !== 1) return errorResponse(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.');
+        return jsonResponse({ membershipId, staffNotes: res.rows[0].staff_notes ?? null });
+      }
+
       if (method === 'GET' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/customers\/([0-9a-f-]{36})$/i.exec(pathname))) {
         const [, businessId, membershipId] = match;
         const ctx = await requireAuth(request);
-        const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'viewer']);
+        const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager', 'staff', 'viewer']);
         const res = await pool.query(
           `SELECT m.*, p.target, p.reward_text, p.time_zone, p.expiry_iso
            FROM stampies_loyalty.memberships AS m
@@ -2364,7 +3053,7 @@ export async function createPlatformServer({
         );
         if (res.rows.length !== 1) return errorResponse(404, 'CUSTOMER_NOT_FOUND', 'Customer not found.');
         const evs = await pool.query(
-          `SELECT e.id, e.event_type, e.method, e.previous_balance, e.next_balance, e.audit_reason, e.created_at,
+          `SELECT e.id, e.event_type, e.delta, e.method, e.previous_balance, e.next_balance, e.audit_reason, e.created_at,
                   l.name AS location_name, u.name AS staff_name
            FROM stampies_loyalty.events AS e
            LEFT JOIN stampies_loyalty.locations AS l ON l.id = e.location_id
@@ -2378,19 +3067,23 @@ export async function createPlatformServer({
         const tz = c.time_zone || 'Australia/Sydney';
         const bal = Number(c.balance);
         const tgt = Number(c.target);
+        const banked = Number(c.rewards_available || 0);
         const computedState = c.status === 'blocked'
           ? 'expired'
-          : derivePassState({
-              stamps: bal,
-              target: tgt,
-              expiryIso: c.expiry_iso ?? undefined,
-              todayIso: localDayString(now(), tz),
-            });
+          : banked > 0
+            ? 'reward_ready'
+            : derivePassState({
+                stamps: bal,
+                target: tgt,
+                expiryIso: c.expiry_iso ?? undefined,
+                todayIso: localDayString(now(), tz),
+              });
         return jsonResponse({
           customer: {
             id: c.id,
             membershipId: c.id,
             passId: c.pass_id,
+            memberCode: c.member_code ?? null,
             customerName: c.customer_name,
             email: c.email,
             birthdayMonth: c.birthday_month,
@@ -2400,12 +3093,16 @@ export async function createPlatformServer({
             balance: bal,
             stamps: bal,
             target: tgt,
+            rewardsAvailable: banked,
             state: computedState,
-            rewardReady: c.status === 'active' && bal >= tgt,
+            rewardReady: c.status === 'active' && (banked > 0 || bal >= tgt),
             lifetimeStamps: Number(c.lifetime_stamps),
             rewardsRedeemed: Number(c.rewards_redeemed),
             totalVisits: Number(c.total_visits ?? 0),
             lastVisitAt: c.last_visit_at ? new Date(c.last_visit_at).toISOString() : null,
+            expiresAt: c.expires_at ? new Date(c.expires_at).toISOString() : null,
+            staffNotes: c.staff_notes ?? null,
+            isTest: Boolean(c.is_test),
             status: c.status,
           },
           events: evs.rows.map((e) => ({
@@ -2413,7 +3110,7 @@ export async function createPlatformServer({
             kind: e.event_type,
             type: e.event_type,
             method: e.method,
-            delta: Number(e.next_balance) - Number(e.previous_balance),
+            delta: Number(e.delta ?? (Number(e.next_balance) - Number(e.previous_balance))),
             previousBalance: Number(e.previous_balance),
             nextBalance: Number(e.next_balance),
             locationName: e.location_name || null,
@@ -2447,25 +3144,38 @@ export async function createPlatformServer({
         });
       }
 
-      if (method === 'POST' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/campaigns\/winback$/.exec(pathname))) {
-        const businessId = match[1];
+      if (method === 'POST' && (match = /^\/api\/v1\/merchants\/([A-Za-z0-9_-]{1,60})\/campaigns\/(winback|send)$/.exec(pathname))) {
+        const [, businessId, routeKind] = match;
         const ctx = await requireAuth(request);
         const merchant = await requireMerchantRole(pool, ctx.user.id, businessId, ['owner', 'admin', 'manager']);
         const body = await readJsonBody(request);
         const message = cleanText(body.message, 320);
         if (!message) return errorResponse(400, 'INVALID_CAMPAIGN', 'Campaign message is required.');
+        const kind = routeKind === 'winback'
+          ? 'winback'
+          : (['winback', 'birthday', 'broadcast'].includes(body.kind) ? body.kind : 'broadcast');
+        const preferredChannel = ['both', 'wallet', 'email'].includes(body.channel) ? body.channel : 'both';
+        const segment = ['all', 'lapsed', 'reward-ready', 'birthdays', 'vip', 'new'].includes(body.segment) ? body.segment : 'all';
         const requestedIds = Array.isArray(body.membershipIds)
           ? body.membershipIds.filter((id) => UUID_RE.test(id))
           : null;
 
         const result = await withTransaction(async (client) => {
+          let segClause = '';
+          if (!requestedIds || requestedIds.length === 0) {
+            if (segment === 'lapsed') segClause = ' AND (m.last_visit_at IS NULL OR m.last_visit_at < now() - make_interval(days => GREATEST(1, COALESCE(p.winback_days, 30))))';
+            if (segment === 'reward-ready') segClause = ' AND (COALESCE(m.rewards_available, 0) > 0 OR m.balance >= p.target)';
+            if (segment === 'birthdays') segClause = " AND m.birthday_month = EXTRACT(MONTH FROM (now() AT TIME ZONE COALESCE(p.time_zone, 'Australia/Sydney')))::int";
+            if (segment === 'vip') segClause = ' AND m.lifetime_stamps >= p.target';
+            if (segment === 'new') segClause = " AND m.created_at >= now() - interval '7 days'";
+          }
           const targetsRes = requestedIds && requestedIds.length > 0
             ? await client.query(
                 `SELECT m.id, m.pass_id, m.email, m.marketing_opt_in, m.source_version, p.time_zone,
                         EXISTS(SELECT 1 FROM stampies_wallet.apple_registration ar WHERE ar.serial = m.pass_id) AS has_wallet
                  FROM stampies_loyalty.memberships AS m
                  JOIN stampies_loyalty.programs AS p ON p.id = m.program_id
-                 WHERE m.merchant_id = $1 AND m.status = 'active' AND m.id = ANY($2::uuid[])`,
+                 WHERE m.merchant_id = $1 AND m.status = 'active' AND COALESCE(m.is_test, false) = false AND m.id = ANY($2::uuid[])`,
                 [merchant.id, requestedIds],
               )
             : await client.query(
@@ -2473,14 +3183,14 @@ export async function createPlatformServer({
                         EXISTS(SELECT 1 FROM stampies_wallet.apple_registration ar WHERE ar.serial = m.pass_id) AS has_wallet
                  FROM stampies_loyalty.memberships AS m
                  JOIN stampies_loyalty.programs AS p ON p.id = m.program_id
-                 WHERE m.merchant_id = $1 AND m.status = 'active'`,
+                 WHERE m.merchant_id = $1 AND m.status = 'active' AND COALESCE(m.is_test, false) = false${segClause}`,
                 [merchant.id],
               );
 
           const campRes = await client.query(
             `INSERT INTO stampies_loyalty.campaigns (merchant_id, kind, message, created_by)
-             VALUES ($1, 'winback', $2, $3) RETURNING id`,
-            [merchant.id, message, ctx.user.id],
+             VALUES ($1, $2, $3, $4) RETURNING id`,
+            [merchant.id, kind, message, ctx.user.id],
           );
           const campaignId = campRes.rows[0].id;
 
@@ -2497,31 +3207,37 @@ export async function createPlatformServer({
             }
             const day = localDayString(at, target.time_zone || 'Australia/Sydney');
             const alreadyToday = await client.query(
-              `SELECT 1 FROM stampies_loyalty.campaign_deliveries
-               WHERE membership_id = $1 AND local_day = $2 AND status IN ('queued', 'sent')
-               LIMIT 1`,
+              `SELECT COUNT(*)::int AS total FROM stampies_loyalty.campaign_deliveries
+               WHERE membership_id = $1 AND local_day = $2 AND status IN ('queued', 'sent')`,
               [target.id, day],
             );
-            if (alreadyToday.rows.length > 0) {
+            if (Number(alreadyToday.rows[0].total) >= 1) {
               skippedRateLimit += 1;
               continue;
             }
-            const channel = target.has_wallet ? 'wallet' : target.email ? 'email' : 'none';
+            let channel = 'none';
+            if (preferredChannel === 'wallet') {
+              channel = target.has_wallet ? 'wallet' : 'none';
+            } else if (preferredChannel === 'email') {
+              channel = target.email ? 'email' : 'none';
+            } else {
+              channel = target.has_wallet ? 'wallet' : target.email ? 'email' : 'none';
+            }
             if (channel === 'none') {
               skippedNoChannel += 1;
               continue;
             }
             await client.query(
               `INSERT INTO stampies_loyalty.campaign_deliveries
-               (campaign_id, merchant_id, membership_id, channel, status, local_day)
-               VALUES ($1, $2, $3, $4, 'queued', $5)`,
-              [campaignId, merchant.id, target.id, channel, day],
+               (campaign_id, merchant_id, membership_id, channel, status, local_day, message)
+               VALUES ($1, $2, $3, $4, 'queued', $5, $6)`,
+              [campaignId, merchant.id, target.id, channel, day, message],
             );
             if (channel === 'wallet') {
               const nextVer = Number(target.source_version || 1) + 1;
               await client.query(
-                'UPDATE stampies_loyalty.memberships SET source_version = $2, updated_at = $3 WHERE id = $1',
-                [target.id, nextVer, at.toISOString()],
+                'UPDATE stampies_loyalty.memberships SET source_version = $2, last_message = $3, updated_at = $4 WHERE id = $1',
+                [target.id, nextVer, message.slice(0, 160), at.toISOString()],
               );
               await client.query(
                 `INSERT INTO stampies_loyalty.wallet_projection_outbox
@@ -2543,12 +3259,12 @@ export async function createPlatformServer({
             merchantId: merchant.id,
             actorUserId: ctx.user.id,
             actorRole: merchant.role,
-            action: 'campaign.winback.sent',
+            action: `campaign.${kind}.sent`,
             targetType: 'campaign',
             targetId: campaignId,
-            details: { queued, skippedOptOut, skippedRateLimit, skippedNoChannel },
+            details: { kind, segment, channel: preferredChannel, queued, skippedOptOut, skippedRateLimit, skippedNoChannel },
           });
-          return { campaignId, queued, skippedOptOut, skippedRateLimit, skippedNoChannel };
+          return { campaignId, kind, queued, skippedOptOut, skippedRateLimit, skippedNoChannel };
         });
 
         return jsonResponse(result);
@@ -2676,7 +3392,12 @@ export async function createPlatformServer({
             pool.query("SELECT COUNT(*) FILTER (WHERE event_type = 'stamp')::int AS stamps, COUNT(*) FILTER (WHERE event_type = 'redeem')::int AS redemptions FROM stampies_loyalty.events"),
             pool.query("SELECT COUNT(*) FILTER (WHERE event_type = 'stamp')::int AS stamps30d FROM stampies_loyalty.events WHERE created_at >= now() - interval '30 days'"),
             pool.query("SELECT COUNT(*) FILTER (WHERE status = 'pending')::int AS pending FROM stampies_loyalty.wallet_projection_outbox"),
-            pool.query("SELECT COALESCE(SUM(39 + GREATEST(0, COALESCE(location_quota, 1) - 1) * 25), 0)::int AS mrr FROM stampies_identity.merchant_profiles WHERE plan = 'active'"),
+            pool.query(`SELECT COALESCE(SUM(
+              CASE WHEN billing_interval = 'year'
+                THEN ROUND((39 + GREATEST(0, COALESCE(location_quota, 1) - 1) * 25) * 0.8)
+                ELSE (39 + GREATEST(0, COALESCE(location_quota, 1) - 1) * 25)
+              END
+            ), 0)::int AS mrr FROM stampies_identity.merchant_profiles WHERE plan = 'active'`),
           ]);
           return jsonResponse({
             merchantsTotal: Number(mRes.rows[0].total),
@@ -2701,7 +3422,9 @@ export async function createPlatformServer({
             params.push(`%${q}%`);
             conds.push(`(lower(m.name) LIKE $${params.length} OR lower(m.business_id) LIKE $${params.length})`);
           }
-          if (['active', 'suspended', 'closed'].includes(status)) {
+          if (status === 'trial') {
+            conds.push(`mp.plan = 'trial'`);
+          } else if (['active', 'suspended', 'closed'].includes(status)) {
             params.push(status);
             conds.push(`m.status = $${params.length}`);
           }
@@ -2818,6 +3541,34 @@ export async function createPlatformServer({
           const dryRun = body.dryRun === true;
           const result = await cleanupDeadAppleWakes({ pool, dryRun });
           return jsonResponse(result);
+        }
+
+        if (method === 'POST' && pathname === '/api/v1/admin/outbox/retry') {
+          const [outboxRes, campRes] = await Promise.all([
+            pool.query(
+              `UPDATE stampies_loyalty.wallet_projection_outbox
+               SET status = 'pending', attempts = 0, next_attempt_at = now(), last_error = NULL
+               WHERE status = 'failed'
+               RETURNING id`,
+            ),
+            pool.query(
+              `UPDATE stampies_loyalty.campaign_deliveries
+               SET status = 'queued', error_message = NULL
+               WHERE status = 'failed' AND channel = 'email'
+               RETURNING id`,
+            ),
+          ]);
+          await writeAuditLog(pool, {
+            actorUserId: ctx.user.id,
+            actorRole: 'platform_admin',
+            action: 'admin.outbox.retry',
+            targetType: 'outbox',
+            details: { walletRetried: outboxRes.rows.length, emailRetried: campRes.rows.length },
+          });
+          return jsonResponse({
+            walletRetried: outboxRes.rows.length,
+            emailRetried: campRes.rows.length,
+          });
         }
 
         if (method === 'GET' && pathname === '/api/v1/admin/fraud') {
