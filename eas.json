@@ -10,7 +10,7 @@
       "distribution": "internal",
       "environment": "preview",
       "ios": {
-        "image": "macos-sequoia-15.6-xcode-26.0"
+        "image": "macos-tahoe-26.6-xcode-27.2"
       }
     },
     "testflight": {
@@ -19,14 +19,14 @@
       "distribution": "store",
       "environment": "production",
       "ios": {
-        "image": "macos-sequoia-15.6-xcode-26.0"
+        "image": "macos-tahoe-26.6-xcode-27.2"
       }
     },
     "production": {
       "channel": "production",
       "environment": "production",
       "ios": {
-        "image": "macos-sequoia-15.6-xcode-26.0"
+        "image": "macos-tahoe-26.6-xcode-27.2"
       }
     }
   },
