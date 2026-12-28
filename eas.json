@@ -32,7 +32,7 @@
   },
   "cli": {
     "appVersionSource": "local",
-    "version": "27.11.0"
+    "version": ">= 18.0.0"
   },
   "submit": {
     "production": {
