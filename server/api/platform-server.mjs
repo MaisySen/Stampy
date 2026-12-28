@@ -31,6 +31,7 @@ import { openPostgresAppleUpdates } from '../wallet/postgres/apple-registrations
 import { openPostgresStampLedger } from '../wallet/postgres/stamp-ledger.mjs';
 import { cleanupDeadAppleWakes } from '../wallet/postgres/apple-wake-cleanup.mjs';
 import { createWalletOutboxWorker } from '../wallet/outbox-worker.mjs';
+import { passwordResetEmail, staffInviteEmail } from './email.mjs';
 import {
   calculateSubscriptionPricing,
   createStripeCheckoutSession,
@@ -315,6 +316,7 @@ export async function createPlatformServer({
   clock = () => now().getTime(),
   fetchImpl = globalThis.fetch,
   onPasswordReset = null,
+  mailer = null,
   log = () => {},
 } = {}) {
   if (typeof pool?.query !== 'function' || typeof pool?.connect !== 'function') {
@@ -608,6 +610,7 @@ export async function createPlatformServer({
             db: 'ok',
             appleWallet: appleConfigured,
             googleWallet: googleConfigured,
+            email: Boolean(mailer?.configured),
           });
         } catch {
           return errorResponse(503, 'DB_UNAVAILABLE', 'Database readiness check failed.');
@@ -788,6 +791,10 @@ export async function createPlatformServer({
             );
             if (typeof onPasswordReset === 'function') {
               await onPasswordReset({ email: userRes.rows[0].email, token: reset.token, expiresAt });
+            } else if (mailer?.configured) {
+              const msg = passwordResetEmail({ origin: normalizedOrigin, token: reset.token, expiresAt });
+              const result = await mailer.send({ to: userRes.rows[0].email, ...msg });
+              if (!result.sent) log(`Password reset email not sent (${result.reason}).`);
             }
           }
         }
@@ -1501,6 +1508,14 @@ export async function createPlatformServer({
           targetId: res.rows[0].id,
           details: { role },
         });
+        const inviteUrl = `${normalizedOrigin}/app/invite/${rawToken}`;
+        let emailSent = false;
+        if (mailer?.configured) {
+          const msg = staffInviteEmail({ businessName: merchant.name, role, inviteUrl, token: rawToken });
+          const result = await mailer.send({ to: email, ...msg });
+          emailSent = Boolean(result.sent);
+          if (!result.sent) log(`Staff invite email not sent (${result.reason}).`);
+        }
         return jsonResponse({
           invite: {
             id: res.rows[0].id,
@@ -1511,7 +1526,8 @@ export async function createPlatformServer({
             expiresAt: new Date(res.rows[0].expires_at).toISOString(),
           },
           inviteToken: rawToken,
-          inviteUrl: `${normalizedOrigin}/app/invite/${rawToken}`,
+          inviteUrl,
+          emailSent,
         }, 201);
       }
 

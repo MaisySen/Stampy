@@ -625,6 +625,8 @@ export class StampiesApiClient {
   ) {
     return this.request<{
       invite: { id: string; token?: string; email: string; role: StaffRole };
+      inviteUrl?: string;
+      emailSent?: boolean;
     }>(
       "POST",
       `/api/v1/merchants/${encodeURIComponent(businessId)}/team/invites`,

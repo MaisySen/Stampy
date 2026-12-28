@@ -1213,7 +1213,7 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ email }),
           });
-          setFeedback("If that email exists, a reset request has been recorded. Enter your reset token below.", null);
+          setFeedback("If that email has a Stampies account, we've emailed a reset link and token. Enter the token below or open the link.", null);
           state.authMode = "reset";
           render();
         } catch (err) {

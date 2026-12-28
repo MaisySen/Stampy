@@ -148,7 +148,9 @@ export function SettingsScreen({
       setInviteEmail("");
       setTeamMsg(
         res.invite.token
-          ? `Invite created! Code: ${res.invite.token}`
+          ? res.emailSent
+            ? `Invite emailed to ${res.invite.email}. Code: ${res.invite.token}`
+            : `Invite created (email not sent). Share this code: ${res.invite.token}`
           : "Invite sent to staff member.",
       );
       void loadTeam(true);
