@@ -44,6 +44,7 @@ jobs:
           npm run scan
           node --test tests/web-surfaces.test.mjs
           node --test tests/email.test.mjs
+          node --test tests/ios27-scene-plugin.test.mjs
           node --experimental-sqlite --test \
             tests/wallet-server.test.mjs \
             tests/wallet-service.test.mjs \

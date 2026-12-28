@@ -13,7 +13,7 @@
     },
     "icon": "./assets/icon.png",
     "ios": {
-      "buildNumber": "21",
+      "buildNumber": "22",
       "bundleIdentifier": "au.fintex.stampies",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -64,7 +64,8 @@
           ]
         }
       ],
-      "./plugins/withXcode27MinDeploymentTarget"
+      "./plugins/withXcode27MinDeploymentTarget",
+      "./plugins/withIos27SceneDelegate"
     ]
   }
 }
