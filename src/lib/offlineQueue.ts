@@ -19,6 +19,8 @@ export interface QueuedStamp {
   id: string;
   passId: string;
   businessId: string;
+  locationId?: string;
+  count?: number;
   createdAtMs: number;
   attempts: number;
 }
@@ -118,6 +120,21 @@ export class OfflineStampQueue {
   /** Stamps dropped after 3 failed retries, in drop order. A copy. */
   dropped(): QueuedStamp[] {
     return this.droppedItems.map((item) => ({ ...item }));
+  }
+
+  /** Move all dropped stamps back into the pending queue without wiping existing pending items. */
+  requeueDropped(): number {
+    if (this.droppedItems.length === 0) return 0;
+    const toRestore = this.droppedItems.splice(0, this.droppedItems.length);
+    let restored = 0;
+    for (const item of toRestore) {
+      if (!this.items.some((existing) => existing.id === item.id)) {
+        this.items.push({ ...item, attempts: 0 });
+        restored += 1;
+      }
+    }
+    this.persist();
+    return restored;
   }
 
   /** Clear the pending queue and the dropped list. */

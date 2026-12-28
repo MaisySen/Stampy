@@ -13,7 +13,9 @@ import type {
   MerchantPassView,
   MerchantSummary,
   ProgramRecord,
+  RecentCounterEvent,
   StaffRole,
+  StampIconKey,
   StampMethod,
   StampTransactionResult,
   TeamMemberRecord,
@@ -171,12 +173,16 @@ function parseJsonSafely(text: string): unknown {
 export interface CustomerListItem {
   membershipId: string;
   passId: string;
+  memberCode?: string | null;
   customerName: string | null;
   stamps: number;
   target: number;
+  rewardsAvailable?: number;
   state: "active" | "reward-earned" | "redeemed" | "expired";
   totalVisits: number;
   lastVisitAt: string | null;
+  expiresAt?: string | null;
+  staffNotes?: string | null;
   birthdayMonth: number | null;
   birthdayDay: number | null;
   marketingOptIn: boolean;
@@ -504,6 +510,8 @@ export class StampiesApiClient {
       birthdayDay?: number;
       email?: string;
       marketingOptIn: boolean;
+      isTest?: boolean;
+      referralCode?: string;
     },
   ) {
     return this.request<EnrollPublicResponse>(
@@ -581,6 +589,7 @@ export class StampiesApiClient {
     input: {
       name: string;
       address: string;
+      openingHours?: string | null;
       lat?: number | null;
       lng?: number | null;
       timeZone: string;
@@ -599,6 +608,7 @@ export class StampiesApiClient {
     input: Partial<{
       name: string;
       address: string;
+      openingHours: string | null;
       lat: number | null;
       lng: number | null;
       timeZone: string;
@@ -683,6 +693,20 @@ export class StampiesApiClient {
       brandColor: string;
       foregroundColor: string;
       coverStyle: string;
+      stampIcon: StampIconKey;
+      welcomeStamps: number;
+      milestoneAt: number | null;
+      milestoneReward: string | null;
+      referralEnabled: boolean;
+      referralBonusStamps: number;
+      doubleStampDays: number[];
+      doubleStampStartHour: number | null;
+      doubleStampEndHour: number | null;
+      termsText: string | null;
+      autoWelcomeEnabled: boolean;
+      autoBirthdayEnabled: boolean;
+      autoWinbackEnabled: boolean;
+      autoExpiryWarnEnabled: boolean;
       photoUrl: string | null;
       logoUrl: string | null;
       menuUrl: string | null;
@@ -707,6 +731,21 @@ export class StampiesApiClient {
       `/api/v1/merchants/${encodeURIComponent(businessId)}/programs/${encodeURIComponent(programId)}`,
       { body: input },
     );
+  }
+
+  uploadMedia(
+    businessId: string,
+    input: { kind: "logo" | "strip"; dataUri: string },
+  ) {
+    return this.request<{ id: string; url: string; mimeType: string; bytes: number }>(
+      "POST",
+      `/api/v1/merchants/${encodeURIComponent(businessId)}/media`,
+      { body: input },
+    );
+  }
+
+  getStandeeUrl(businessId: string, programId: string): string {
+    return `${this.baseUrl}/api/v1/merchants/${encodeURIComponent(businessId)}/programs/${encodeURIComponent(programId)}/standee`;
   }
 
   publishProgram(businessId: string, programId: string) {
@@ -769,7 +808,7 @@ export class StampiesApiClient {
       membershipId?: string;
       passId?: string;
       locationId: string;
-      kind?: "reward" | "birthday";
+      kind?: "reward" | "birthday" | "milestone";
       auditReason?: string;
     },
     idempotencyKey = generateIdempotencyKey(),
@@ -778,6 +817,29 @@ export class StampiesApiClient {
       "POST",
       "/api/v1/loyalty/redemptions",
       { body: input, idempotencyKey },
+    );
+  }
+
+  undoStamp(eventId: string, input: { businessId: string; reason?: string }) {
+    return this.request<{
+      undo: {
+        undoEventId: string;
+        reversedEventId: string;
+        balance: number;
+        rewardsAvailable: number;
+        target: number;
+      };
+    }>(
+      "POST",
+      `/api/v1/loyalty/stamps/${encodeURIComponent(eventId)}/undo`,
+      { body: input },
+    );
+  }
+
+  listRecentEvents(businessId: string, limit = 15) {
+    return this.request<{ events: RecentCounterEvent[] }>(
+      "GET",
+      `/api/v1/merchants/${encodeURIComponent(businessId)}/recent-events?limit=${limit}`,
     );
   }
 
@@ -809,7 +871,7 @@ export class StampiesApiClient {
   listCustomers(
     businessId: string,
     query = "",
-    filter: "all" | "reward-ready" | "lapsed" | "birthdays" | "opted-in" = "all",
+    filter: "all" | "reward-ready" | "lapsed" | "birthdays" | "opted-in" | "vip" | "new" = "all",
   ) {
     const params = new URLSearchParams({ filter });
     if (query.trim() !== "") {
@@ -818,6 +880,42 @@ export class StampiesApiClient {
     return this.request<{ customers: CustomerListItem[] }>(
       "GET",
       `/api/v1/merchants/${encodeURIComponent(businessId)}/customers?${params.toString()}`,
+    );
+  }
+
+  updateCustomerNotes(
+    businessId: string,
+    membershipId: string,
+    staffNotes: string | null,
+  ) {
+    return this.request<{ membershipId: string; staffNotes: string | null }>(
+      "PATCH",
+      `/api/v1/merchants/${encodeURIComponent(businessId)}/customers/${encodeURIComponent(membershipId)}/notes`,
+      { body: { staffNotes } },
+    );
+  }
+
+  sendCampaign(
+    businessId: string,
+    input: {
+      kind?: "winback" | "birthday" | "broadcast";
+      segment?: "all" | "lapsed" | "reward-ready" | "birthdays" | "vip" | "new";
+      channel?: "both" | "wallet" | "email";
+      membershipIds?: string[];
+      message: string;
+    },
+  ) {
+    return this.request<{
+      campaignId: string;
+      kind: string;
+      queued: number;
+      skippedOptOut: number;
+      skippedRateLimit: number;
+      skippedNoChannel: number;
+    }>(
+      "POST",
+      `/api/v1/merchants/${encodeURIComponent(businessId)}/campaigns/send`,
+      { body: input },
     );
   }
 

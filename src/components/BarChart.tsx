@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { gradientChart, type, useTheme } from "../theme";
 
 export interface ChartBarPoint {
@@ -17,41 +17,56 @@ export function BarChart({ data, subtitle }: BarChartProps) {
   const barPalette = theme.isDark
     ? ["#2E8B67", "#3AA27A", "#4EC492"]
     : ["#2D7A5B", "#1F5E45", "#154734"];
+  const scrollable = data.length > 7;
+
+  const bars = data.map((d, i) => {
+    const isPeak = d.stamps > 0 && d.stamps === max;
+    const barColor = isPeak
+      ? theme.colors.lavender
+      : barPalette[i % barPalette.length];
+    return (
+      <View
+        key={`${d.label}-${i}`}
+        style={scrollable ? styles.columnScroll : styles.column}
+      >
+        <View style={styles.barWrap}>
+          <View
+            style={[
+              styles.bar,
+              {
+                backgroundColor: barColor,
+                height: d.stamps === 0 ? 4 : Math.max(8, (d.stamps / max) * 116),
+                opacity: d.stamps === 0 ? 0.3 : 1,
+              },
+            ]}
+          />
+        </View>
+        <Text
+          numberOfLines={1}
+          style={[styles.day, { color: theme.colors.muted }]}
+        >
+          {d.label}
+        </Text>
+        <Text style={[styles.value, { color: theme.colors.text }]}>
+          {d.stamps}
+        </Text>
+      </View>
+    );
+  });
+
   return (
     <View>
-      <View style={styles.bars}>
-        {data.map((d, i) => {
-          const isPeak = d.stamps > 0 && d.stamps === max;
-          const barColor = isPeak
-            ? theme.colors.lavender
-            : barPalette[i % barPalette.length];
-          return (
-          <View key={`${d.label}-${i}`} style={styles.column}>
-            <View style={styles.barWrap}>
-              <View
-                style={[
-                  styles.bar,
-                  {
-                    backgroundColor: barColor,
-                    height: d.stamps === 0 ? 4 : Math.max(8, (d.stamps / max) * 116),
-                    opacity: d.stamps === 0 ? 0.3 : 1,
-                  },
-                ]}
-              />
-            </View>
-            <Text
-              numberOfLines={1}
-              style={[styles.day, { color: theme.colors.muted }]}
-            >
-              {d.label}
-            </Text>
-            <Text style={[styles.value, { color: theme.colors.text }]}>
-              {d.stamps}
-            </Text>
-          </View>
-          );
-        })}
-      </View>
+      {scrollable ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.barsScroll}
+        >
+          {bars}
+        </ScrollView>
+      ) : (
+        <View style={styles.bars}>{bars}</View>
+      )}
       {subtitle ? (
         <Text style={[styles.note, { color: theme.colors.faint }]}>
           {subtitle}
@@ -91,9 +106,20 @@ const styles = StyleSheet.create({
     gap: 6,
     height: 164,
   },
+  barsScroll: {
+    flexDirection: "row",
+    gap: 8,
+    height: 164,
+    paddingRight: 4,
+  },
   column: {
     alignItems: "center",
     flex: 1,
+  },
+  columnScroll: {
+    alignItems: "center",
+    minWidth: 38,
+    width: 38,
   },
   day: {
     marginTop: 8,

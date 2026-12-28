@@ -84,6 +84,25 @@
     cardEl.style.setProperty("--brand-ink", ink);
   }
 
+  function formatExpiryDisclosure(program) {
+    if (!program) return "";
+    const policy = String(program.expiryPolicy || "").toLowerCase();
+    if (policy === "rolling_days" && Number(program.expiryDays) > 0) {
+      return `Stamps expire ${Number(program.expiryDays)} days after your last visit.`;
+    }
+    const fixedDate = program.expiryDate || program.expiryIso || "";
+    if (policy === "fixed_date" && fixedDate) {
+      return `Program stamps expire on ${fixedDate}.`;
+    }
+    return "";
+  }
+
+  function formatMemberCode(card, fallbackId) {
+    if (card && card.memberCode) return `#${String(card.memberCode).replace(/^#/, "")}`;
+    const raw = String(fallbackId || "").replace(/^stp_/i, "").slice(0, 6).toUpperCase();
+    return raw ? `#${raw}` : "";
+  }
+
   async function initEnroll(publicCode, ssrHydrated) {
     detectInAppBrowser();
     const cardPreview = document.getElementById("enroll-card-preview");
@@ -92,6 +111,11 @@
     const rewardEl = document.getElementById("enroll-reward-text");
     const targetBadge = document.getElementById("enroll-target-badge");
     const stampGrid = document.getElementById("enroll-stamp-grid");
+    const welcomeBadge = document.getElementById("enroll-welcome-badge");
+    const welcomeText = document.getElementById("enroll-welcome-text");
+    const refBanner = document.getElementById("enroll-ref-banner");
+    const expiryNotice = document.getElementById("enroll-expiry-notice");
+    const expiryText = document.getElementById("enroll-expiry-text");
     const form = document.getElementById("enroll-form");
     const submitBtn = document.getElementById("enroll-submit");
     const successBox = document.getElementById("enroll-success");
@@ -99,18 +123,36 @@
     const googleBtn = document.getElementById("btn-google-wallet");
     const webPassLink = document.getElementById("btn-web-pass");
 
+    const referralCode = (new URLSearchParams(window.location.search).get("ref") || "").trim();
+    if (referralCode && refBanner) {
+      refBanner.classList.remove("hidden");
+    }
+
     if (!ssrHydrated) {
       try {
         const data = await apiJson(`/api/v1/public/programs/${encodeURIComponent(publicCode)}`);
         const program = data.program || {};
         const business = data.business || {};
         const target = Number(program.target) || 8;
+        const welcomeStamps = Math.max(0, Number(program.welcomeStamps) || 0);
         if (businessEl) businessEl.textContent = business.name || "Stampies Merchant";
         if (categoryEl) categoryEl.textContent = business.category || "Loyalty";
         if (rewardEl) rewardEl.textContent = program.rewardText || "Free Reward";
-        if (targetBadge) targetBadge.textContent = `0 / ${target}`;
+        if (targetBadge) targetBadge.textContent = `${welcomeStamps} / ${target}`;
         applyCardTheme(cardPreview, program.brandColor);
-        renderStampDots(stampGrid, 0, target);
+        renderStampDots(stampGrid, welcomeStamps, target);
+
+        if (welcomeBadge && welcomeStamps > 0) {
+          if (welcomeText) {
+            welcomeText.textContent = `Join today and start with +${welcomeStamps} free ${welcomeStamps === 1 ? "stamp" : "stamps"}!`;
+          }
+          welcomeBadge.classList.remove("hidden");
+        }
+        const disclosure = formatExpiryDisclosure(program);
+        if (expiryNotice && disclosure) {
+          if (expiryText) expiryText.textContent = disclosure;
+          expiryNotice.classList.remove("hidden");
+        }
       } catch (err) {
         showError(err.message);
       }
@@ -133,6 +175,7 @@
       if (dayVal >= 1 && dayVal <= 31) payload.birthdayDay = dayVal;
       if (monthVal >= 1 && monthVal <= 12) payload.birthdayMonth = monthVal;
       if (emailVal) payload.email = emailVal;
+      if (referralCode) payload.referralCode = referralCode;
 
       try {
         const result = await apiJson(`/api/v1/public/programs/${encodeURIComponent(publicCode)}/enroll`, {
@@ -191,6 +234,25 @@
     };
   }
 
+  function bindReferralCopy(btn, url) {
+    if (!btn) return;
+    btn.onclick = async () => {
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = "Copy Link"; }, 2000);
+      } catch {
+        const input = document.getElementById("card-referral-url");
+        if (input) {
+          input.select();
+        }
+        btn.textContent = "Selected";
+        setTimeout(() => { btn.textContent = "Copy Link"; }, 2000);
+      }
+    };
+  }
+
   async function initCard(passToken, cfg) {
     detectInAppBrowser();
     const cardEl = document.getElementById("live-pass-card");
@@ -202,10 +264,18 @@
     const stampGrid = document.getElementById("card-stamp-grid");
     const qrHost = document.getElementById("card-qr");
     const passIdEl = document.getElementById("card-pass-id");
+    const bankedBox = document.getElementById("card-banked-rewards");
+    const bankedText = document.getElementById("card-banked-rewards-text");
+    const lastMsgBox = document.getElementById("card-last-message");
+    const lastMsgSender = document.getElementById("card-last-message-sender");
+    const lastMsgText = document.getElementById("card-last-message-text");
     const stateBanner = document.getElementById("card-state-banner");
     const refreshBtn = document.getElementById("card-refresh");
     const appleBtn = document.getElementById("card-apple-wallet");
     const googleBtn = document.getElementById("card-google-wallet");
+    const referralBox = document.getElementById("card-referral-box");
+    const referralInput = document.getElementById("card-referral-url");
+    const copyReferralBtn = document.getElementById("card-copy-referral");
     const wifiBox = document.getElementById("card-wifi-box");
     const wifiSsid = document.getElementById("card-wifi-ssid");
     const copyWifiBtn = document.getElementById("card-copy-wifi");
@@ -213,6 +283,9 @@
 
     if (copyWifiBtn && copyWifiBtn.dataset.wifiPass) {
       bindWifiCopy(copyWifiBtn, copyWifiBtn.dataset.wifiPass);
+    }
+    if (copyReferralBtn && copyReferralBtn.dataset.referralUrl) {
+      bindReferralCopy(copyReferralBtn, copyReferralBtn.dataset.referralUrl);
     }
     if (googleBtn && cfg.googleGrantToken) {
       googleBtn.onclick = () => openGoogleWallet(cfg.googleGrantToken).catch((err) => showError(err.message));
@@ -225,7 +298,8 @@
         const card = data.card || {};
         const target = Number(card.target) || 8;
         const balance = Number(card.balance) || 0;
-        const st = normalizeStateLabel(card.state, card.rewardAvailable || balance >= target);
+        const rewardsAvailable = Math.max(0, Number(card.rewardsAvailable ?? 0));
+        const st = normalizeStateLabel(card.state, card.rewardAvailable || rewardsAvailable > 0 || balance >= target);
 
         applyCardTheme(cardEl, card.brandColor);
         if (businessEl) businessEl.textContent = card.businessName || "Stampies";
@@ -239,7 +313,28 @@
         if (qrHost && window.StampiesQR) {
           window.StampiesQR.mountSvg(qrHost, qrPayload, { label: `Pass QR code ${qrPayload}` });
         }
-        if (passIdEl) passIdEl.textContent = qrPayload;
+        if (passIdEl) passIdEl.textContent = formatMemberCode(card, qrPayload);
+
+        if (bankedBox) {
+          if (rewardsAvailable > 0) {
+            if (bankedText) {
+              bankedText.textContent = `${rewardsAvailable} ${rewardsAvailable === 1 ? "reward" : "rewards"} ready to claim!`;
+            }
+            bankedBox.classList.remove("hidden");
+          } else {
+            bankedBox.classList.add("hidden");
+          }
+        }
+
+        if (lastMsgBox) {
+          if (card.lastMessage) {
+            if (lastMsgSender) lastMsgSender.textContent = `Update from ${card.businessName || "Merchant"}:`;
+            if (lastMsgText) lastMsgText.textContent = String(card.lastMessage);
+            lastMsgBox.classList.remove("hidden");
+          } else {
+            lastMsgBox.classList.add("hidden");
+          }
+        }
 
         if (stateBanner) {
           if (st.banner) {
@@ -257,6 +352,19 @@
         if (googleBtn && data.googleGrant && data.googleGrant.token) {
           googleBtn.classList.remove("hidden");
           googleBtn.onclick = () => openGoogleWallet(data.googleGrant.token).catch((err) => showError(err.message));
+        }
+
+        if (referralBox) {
+          if (card.referralUrl && /^https?:\/\//i.test(card.referralUrl)) {
+            referralBox.classList.remove("hidden");
+            if (referralInput) referralInput.value = card.referralUrl;
+            if (copyReferralBtn) {
+              copyReferralBtn.dataset.referralUrl = card.referralUrl;
+              bindReferralCopy(copyReferralBtn, card.referralUrl);
+            }
+          } else {
+            referralBox.classList.add("hidden");
+          }
         }
 
         if (wifiBox && (card.wifiSsid || card.wifiPassword)) {

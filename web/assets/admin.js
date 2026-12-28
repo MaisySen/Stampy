@@ -170,8 +170,8 @@
                         return `
                         <tr>
                           <td><strong>${UI.escapeHtml(m.name)}</strong><br><span class="caption">${UI.escapeHtml(bizKey)}</span></td>
-                          <td><span class="badge ${m.status === "suspended" ? "badge-red" : "badge-green"}">${UI.escapeHtml(m.status || "active")}</span></td>
-                          <td>${UI.escapeHtml(m.plan || "trial")}</td>
+                          <td><span class="badge ${m.status === "suspended" ? "badge-red" : m.plan === "trial" ? "badge-amber" : "badge-green"}">${UI.escapeHtml(m.status || "active")}</span></td>
+                          <td><span class="badge ${m.plan === "trial" ? "badge-amber" : "badge-accent"}">${UI.escapeHtml(m.plan || "trial")}</span></td>
                           <td>
                             <div class="row">
                               ${m.status === "suspended"
@@ -221,9 +221,10 @@
         </div>
 
         <div class="card">
-          <h3 class="section-title">APNs Dead-Wake Maintenance</h3>
-          <p class="small muted">Inspect or purge stale APNs push tokens that repeatedly return HTTP 410 Unregistered.</p>
+          <h3 class="section-title">APNs Dead-Wake &amp; Outbox Maintenance</h3>
+          <p class="small muted">Inspect or purge stale APNs push tokens, or retry failed wallet projection outbox items and campaign emails.</p>
           <div class="row">
+            <button type="button" class="btn btn-primary" id="btn-retry-outbox">Retry Failed Outbox &amp; Emails</button>
             <button type="button" class="btn btn-secondary" id="btn-dead-wake-dry">Dry-Run Dead-Wake Cleanup</button>
             <button type="button" class="btn btn-danger" id="btn-dead-wake-exec">Cleanup Dead Wakes</button>
           </div>
@@ -425,6 +426,18 @@
         e.preventDefault();
         state.merchantQuery = document.getElementById("admin-mq").value.trim();
         state.merchantStatus = document.getElementById("admin-ms").value;
+        state.error = null;
+        await loadTabData().catch((err) => { state.error = err.message; });
+        render();
+      });
+    }
+
+    const mStatusSelect = document.getElementById("admin-ms");
+    if (mStatusSelect) {
+      mStatusSelect.addEventListener("change", async () => {
+        state.merchantQuery = (document.getElementById("admin-mq")?.value || "").trim();
+        state.merchantStatus = mStatusSelect.value;
+        state.error = null;
         await loadTabData().catch((err) => { state.error = err.message; });
         render();
       });
@@ -451,6 +464,25 @@
         render();
       });
     });
+
+    const retryOutboxBtn = document.getElementById("btn-retry-outbox");
+    if (retryOutboxBtn) {
+      retryOutboxBtn.addEventListener("click", async () => {
+        state.error = null;
+        try {
+          const res = await api("/api/v1/admin/outbox/retry", {
+            method: "POST",
+          });
+          const walletRetried = Number(res?.walletRetried ?? 0);
+          const emailRetried = Number(res?.emailRetried ?? 0);
+          state.notice = `Retried failed items: walletRetried=${walletRetried}, emailRetried=${emailRetried}.`;
+          await loadTabData();
+        } catch (err) {
+          state.error = err.message;
+        }
+        render();
+      });
+    }
 
     const dryBtn = document.getElementById("btn-dead-wake-dry");
     if (dryBtn) {

@@ -13,12 +13,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import {
-  ApiError,
-  apiClient,
-  resolveApiOrigin,
-  saveApiOriginOverride,
-} from "../lib/api";
+import { ApiError, apiClient } from "../lib/api";
 import type { MerchantSummary, UserProfile } from "../lib/contracts";
 import { spacing, type, useTheme } from "../theme";
 import type { LegalPage } from "./LegalScreen";
@@ -57,31 +52,6 @@ export function AuthScreen({ onAuthenticated, onOpenLegal }: AuthScreenProps) {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Optional collapsible Server settings (runtime API origin override)
-  const [serverOpen, setServerOpen] = useState(false);
-  const [serverInput, setServerInput] = useState(apiClient.getBaseUrl());
-  const [serverNotice, setServerNotice] = useState<string | null>(null);
-
-  async function handleSaveServer() {
-    setServerNotice(null);
-    try {
-      const next = await saveApiOriginOverride(serverInput);
-      setServerInput(next);
-      setServerNotice(`Using ${next}`);
-    } catch (err) {
-      setServerNotice(
-        err instanceof Error ? err.message : "Enter a valid https:// server URL.",
-      );
-    }
-  }
-
-  async function handleResetServer() {
-    setServerNotice(null);
-    const next = await saveApiOriginOverride(null);
-    setServerInput(next);
-    setServerNotice(`Reset to default (${resolveApiOrigin()})`);
-  }
 
   function switchMode(next: AuthMode) {
     setMode(next);
@@ -578,95 +548,6 @@ export function AuthScreen({ onAuthenticated, onOpenLegal }: AuthScreenProps) {
             </Text>
           </TouchableOpacity>
         </View>
-
-        <View style={styles.serverWrap}>
-          <TouchableOpacity
-            accessibilityRole="button"
-            onPress={() => {
-              setServerOpen((v) => !v);
-              setServerInput(apiClient.getBaseUrl());
-              setServerNotice(null);
-            }}
-            style={styles.serverToggle}
-          >
-            <Ionicons
-              name={serverOpen ? "chevron-up" : "server-outline"}
-              size={15}
-              color={theme.colors.faint}
-            />
-            <Text style={[styles.serverToggleText, { color: theme.colors.faint }]}>
-              Server settings
-            </Text>
-          </TouchableOpacity>
-
-          {serverOpen ? (
-            <View
-              style={[
-                styles.serverCard,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                },
-              ]}
-            >
-              <Text style={[styles.label, { color: theme.colors.muted }]}>
-                API SERVER ORIGIN
-              </Text>
-              <TextInput
-                value={serverInput}
-                onChangeText={setServerInput}
-                placeholder={resolveApiOrigin()}
-                placeholderTextColor={theme.colors.faint}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: theme.colors.surface2,
-                    borderColor: theme.colors.border,
-                    color: theme.colors.text,
-                  },
-                ]}
-              />
-              {serverNotice ? (
-                <Text style={[styles.serverNotice, { color: theme.colors.muted }]}>
-                  {serverNotice}
-                </Text>
-              ) : null}
-              <View style={styles.serverActions}>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  onPress={handleSaveServer}
-                  style={[
-                    styles.serverBtn,
-                    { backgroundColor: theme.colors.lavender },
-                  ]}
-                >
-                  <Text style={[styles.serverBtnText, { color: theme.colors.darkText }]}>
-                    Save Origin
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  onPress={handleResetServer}
-                  style={[
-                    styles.serverBtn,
-                    {
-                      backgroundColor: theme.colors.surface2,
-                      borderColor: theme.colors.border,
-                      borderWidth: 1,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.serverBtnText, { color: theme.colors.text }]}>
-                    Reset Default
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : null}
-        </View>
       </ScrollView>
 
       <Modal
@@ -951,45 +832,6 @@ const styles = StyleSheet.create({
     paddingBottom: 48,
     paddingHorizontal: spacing.screen,
     paddingTop: 16,
-  },
-  serverActions: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  serverBtn: {
-    alignItems: "center",
-    borderRadius: spacing.radiusPill,
-    flex: 1,
-    justifyContent: "center",
-    minHeight: spacing.touchMin,
-    paddingHorizontal: 14,
-  },
-  serverBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  serverCard: {
-    borderRadius: spacing.radiusCard,
-    borderWidth: 1,
-    gap: 10,
-    marginTop: 8,
-    padding: 14,
-  },
-  serverNotice: {
-    ...type.caption,
-  },
-  serverToggle: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 6,
-    justifyContent: "center",
-    minHeight: spacing.touchMin,
-  },
-  serverToggleText: {
-    ...type.caption,
-  },
-  serverWrap: {
-    marginTop: 8,
   },
   termsText: {
     flex: 1,

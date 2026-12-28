@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -13,7 +13,12 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { ApiError, apiClient } from "../lib/api";
+import {
+  ApiError,
+  apiClient,
+  resolveApiOrigin,
+  saveApiOriginOverride,
+} from "../lib/api";
 import type {
   AuditLogEntry,
   BillingSummary,
@@ -33,6 +38,7 @@ interface SettingsScreenProps {
   merchant: MerchantSummary;
   locations: LocationRecord[];
   onLocationsChanged: (locations: LocationRecord[]) => void;
+  onMerchantUpdated?: (merchant: MerchantSummary) => void;
   onOpenLocationSwitcher: () => void;
   onEnterKioskMode: (staffName: string) => void;
   onOpenLegal: (page: LegalPage) => void;
@@ -44,6 +50,7 @@ export function SettingsScreen({
   merchant,
   locations,
   onLocationsChanged,
+  onMerchantUpdated,
   onOpenLocationSwitcher,
   onEnterKioskMode,
   onOpenLegal,
@@ -57,6 +64,21 @@ export function SettingsScreen({
 
   // M23 Billing (read-only on mobile, Apple 3.1.1 compliant)
   const [billing, setBilling] = useState<BillingSummary | null>(null);
+
+  // Business Profile editor
+  const [bizName, setBizName] = useState(merchant.name);
+  const [bizCategory, setBizCategory] = useState(merchant.category);
+  const [bizAbn, setBizAbn] = useState("");
+  const [bizBusy, setBizBusy] = useState(false);
+  const [bizMsg, setBizMsg] = useState<string | null>(null);
+  const [bizErr, setBizErr] = useState<string | null>(null);
+
+  // Hidden QA Server Settings (7-tap on version footer)
+  const versionTapCountRef = useRef(0);
+  const versionTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [serverInput, setServerInput] = useState(apiClient.getBaseUrl());
+  const [serverNotice, setServerNotice] = useState<string | null>(null);
 
   // M24 Team RBAC modal
   const [teamOpen, setTeamOpen] = useState(false);
@@ -72,10 +94,12 @@ export function SettingsScreen({
   const [editingLocId, setEditingLocId] = useState<string | null>(null);
   const [locName, setLocName] = useState("");
   const [locAddress, setLocAddress] = useState("");
+  const [locOpeningHours, setLocOpeningHours] = useState("");
   const [locLat, setLocLat] = useState("");
   const [locLng, setLocLng] = useState("");
   const [locTz, setLocTz] = useState("Australia/Sydney");
   const [locBusy, setLocBusy] = useState(false);
+  const [togglingLocId, setTogglingLocId] = useState<string | null>(null);
   const [locMsg, setLocMsg] = useState<string | null>(null);
 
   // M26 Counter Kiosk Mode PIN modal
@@ -101,6 +125,12 @@ export function SettingsScreen({
 
   useEffect(() => {
     let active = true;
+    setBizName(merchant.name);
+    setBizCategory(merchant.category);
+    setBizAbn("");
+    setBizMsg(null);
+    setBizErr(null);
+
     apiClient
       .getBilling(merchant.businessId)
       .then((b) => {
@@ -109,10 +139,104 @@ export function SettingsScreen({
       .catch(() => {
         // Ignore if viewer/staff cannot read billing
       });
+
+    apiClient
+      .getMerchant(merchant.businessId)
+      .then((res) => {
+        if (!active) return;
+        setBizName(res.merchant.name);
+        setBizCategory(res.merchant.category);
+        setBizAbn(res.merchant.abn ?? "");
+      })
+      .catch(() => {
+        // Keep summary values if fetch fails
+      });
+
     return () => {
       active = false;
     };
-  }, [merchant.businessId]);
+  }, [merchant.businessId, merchant.name, merchant.category]);
+
+  useEffect(() => {
+    return () => {
+      if (versionTapTimerRef.current) {
+        clearTimeout(versionTapTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleSaveBusinessProfile() {
+    const trimmedName = bizName.trim();
+    const trimmedCategory = bizCategory.trim();
+    const trimmedAbn = bizAbn.trim();
+    setBizMsg(null);
+    setBizErr(null);
+    if (trimmedName.length < 2) {
+      setBizErr("Enter a business name (at least 2 characters).");
+      return;
+    }
+    setBizBusy(true);
+    try {
+      const res = await apiClient.updateMerchant(merchant.businessId, {
+        name: trimmedName,
+        category: trimmedCategory || merchant.category,
+        abn: trimmedAbn,
+      });
+      setBizMsg("Business profile saved.");
+      onMerchantUpdated?.({
+        ...merchant,
+        name: res.merchant.name,
+        category: res.merchant.category,
+      });
+    } catch (err) {
+      setBizErr(
+        err instanceof ApiError
+          ? err.message
+          : "Could not save business profile.",
+      );
+    } finally {
+      setBizBusy(false);
+    }
+  }
+
+  function handleVersionTap() {
+    versionTapCountRef.current += 1;
+    if (versionTapTimerRef.current) {
+      clearTimeout(versionTapTimerRef.current);
+    }
+    if (versionTapCountRef.current >= 7) {
+      versionTapCountRef.current = 0;
+      setServerInput(apiClient.getBaseUrl());
+      setServerNotice(null);
+      setServerModalOpen(true);
+      return;
+    }
+    versionTapTimerRef.current = setTimeout(() => {
+      versionTapCountRef.current = 0;
+    }, 2500);
+  }
+
+  async function handleSaveServer() {
+    setServerNotice(null);
+    try {
+      const next = await saveApiOriginOverride(serverInput);
+      setServerInput(next);
+      setServerNotice(`Using ${next}`);
+    } catch (err) {
+      setServerNotice(
+        err instanceof Error
+          ? err.message
+          : "Enter a valid https:// server URL.",
+      );
+    }
+  }
+
+  async function handleResetServer() {
+    setServerNotice(null);
+    const next = await saveApiOriginOverride(null);
+    setServerInput(next);
+    setServerNotice(`Reset to default (${resolveApiOrigin()})`);
+  }
 
   const loadTeam = useCallback(
     async (preserveMessage = false) => {
@@ -214,6 +338,7 @@ export function SettingsScreen({
     setEditingLocId(null);
     setLocName("");
     setLocAddress("");
+    setLocOpeningHours("");
     setLocLat("");
     setLocLng("");
     setLocTz("Australia/Sydney");
@@ -225,11 +350,32 @@ export function SettingsScreen({
     setEditingLocId(loc.id);
     setLocName(loc.name);
     setLocAddress(loc.address);
+    setLocOpeningHours(loc.openingHours ?? "");
     setLocLat(loc.lat !== null ? String(loc.lat) : "");
     setLocLng(loc.lng !== null ? String(loc.lng) : "");
     setLocTz(loc.timeZone);
     setLocMsg(null);
     setLocModalOpen(true);
+  }
+
+  async function handleToggleLocationActive(loc: LocationRecord) {
+    setTogglingLocId(loc.id);
+    setStatusMsg(null);
+    try {
+      await apiClient.updateLocation(merchant.businessId, loc.id, {
+        active: !loc.active,
+      });
+      const refreshed = await apiClient.listLocations(merchant.businessId);
+      onLocationsChanged(refreshed.locations ?? []);
+    } catch (err) {
+      setStatusMsg(
+        err instanceof ApiError
+          ? err.message
+          : "Could not update location status.",
+      );
+    } finally {
+      setTogglingLocId(null);
+    }
   }
 
   async function handleSaveLocation() {
@@ -243,6 +389,7 @@ export function SettingsScreen({
       const payload = {
         name: locName.trim(),
         address: locAddress.trim(),
+        openingHours: locOpeningHours.trim() || null,
         lat: locLat.trim() !== "" ? Number(locLat) : null,
         lng: locLng.trim() !== "" ? Number(locLng) : null,
         timeZone: locTz.trim() || "Australia/Sydney",
@@ -365,6 +512,23 @@ export function SettingsScreen({
     onSignedOut();
   }
 
+  const trialEndsIso = billing?.trialEndsAt ?? merchant.trialEndsAt ?? null;
+  const trialDaysRemaining = trialEndsIso
+    ? Math.max(
+        0,
+        Math.ceil(
+          (new Date(trialEndsIso).getTime() - Date.now()) /
+            (1000 * 60 * 60 * 24),
+        ),
+      )
+    : null;
+  const planLabel = String(
+    billing?.plan ??
+      merchant.billingStatus ??
+      (merchant as { plan?: string }).plan ??
+      "trial",
+  ).toUpperCase();
+
   return (
     <View style={styles.root}>
       {/* M23: Account Profile & Switcher */}
@@ -385,9 +549,6 @@ export function SettingsScreen({
         </Text>
         <Text style={[styles.muted, { color: theme.colors.muted }]}>
           {user?.email || ""} - Role: {String(merchant.role || "staff").toUpperCase()}
-        </Text>
-        <Text style={{ color: theme.colors.faint, ...type.caption }}>
-          Server: {apiClient.getBaseUrl()}
         </Text>
 
         <View style={styles.rowGap}>
@@ -436,7 +597,94 @@ export function SettingsScreen({
         </View>
       </View>
 
-      {/* M23: Read-only Plan Status (Apple Guideline 3.1.1 compliant: ZERO clickable Stripe links on iOS!) */}
+      {/* Business Profile Editor */}
+      {isAdmin ? (
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.label, { color: theme.colors.muted }]}>
+            BUSINESS PROFILE
+          </Text>
+          <TextInput
+            value={bizName}
+            onChangeText={setBizName}
+            placeholder="Business Name"
+            placeholderTextColor={theme.colors.faint}
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+                color: theme.colors.text,
+              },
+            ]}
+          />
+          <TextInput
+            value={bizCategory}
+            onChangeText={setBizCategory}
+            placeholder="Category (e.g. Cafe, Bakery, Salon)"
+            placeholderTextColor={theme.colors.faint}
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+                color: theme.colors.text,
+              },
+            ]}
+          />
+          <TextInput
+            value={bizAbn}
+            onChangeText={setBizAbn}
+            placeholder="ABN (optional)"
+            placeholderTextColor={theme.colors.faint}
+            keyboardType="number-pad"
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.colors.surface2,
+                borderColor: theme.colors.border,
+                color: theme.colors.text,
+              },
+            ]}
+          />
+          {bizErr ? (
+            <Text style={{ color: theme.colors.red, ...type.caption }}>
+              {bizErr}
+            </Text>
+          ) : null}
+          {bizMsg ? (
+            <Text style={{ color: theme.colors.green, ...type.caption }}>
+              {bizMsg}
+            </Text>
+          ) : null}
+          <TouchableOpacity
+            accessibilityRole="button"
+            disabled={bizBusy}
+            onPress={() => void handleSaveBusinessProfile()}
+            style={[
+              styles.primaryBtn,
+              { backgroundColor: theme.colors.lavender },
+            ]}
+          >
+            {bizBusy ? (
+              <ActivityIndicator color={theme.colors.darkText} />
+            ) : (
+              <Text style={{ color: theme.colors.darkText, fontWeight: "700" }}>
+                Save Business Profile
+              </Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {/* M23: Read-only Plan Status (Apple Guideline 3.1.1 compliant: ZERO external billing links or upgrade steering on iOS) */}
       <View
         style={[
           styles.card,
@@ -447,23 +695,25 @@ export function SettingsScreen({
         ]}
       >
         <Text style={[styles.label, { color: theme.colors.muted }]}>
-          PLAN & SUBSCRIPTION STATUS
+          SUBSCRIPTION STATUS
         </Text>
         <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-          {String(billing?.plan ?? merchant.billingStatus ?? (merchant as { plan?: string }).plan ?? "trial").toUpperCase()} PLAN
+          {planLabel} PLAN
         </Text>
         <Text style={[styles.muted, { color: theme.colors.muted }]}>
           Locations: {billing?.locationsUsed ?? locations.length} /{" "}
           {billing?.locationQuota ?? merchant.locationQuota ?? 1}
-          {billing?.trialEndsAt
-            ? ` - Trial ends ${new Date(billing.trialEndsAt).toLocaleDateString()}`
-            : ""}
         </Text>
-        <Text style={[styles.billingNote, { color: theme.colors.faint }]}>
-          {Platform.OS === "ios"
-            ? "Manage billing at stampies.fintex.au/app"
-            : "Subscription billing is managed on the web dashboard at stampies.fintex.au/app"}
-        </Text>
+        {trialDaysRemaining !== null ? (
+          <Text style={[styles.muted, { color: theme.colors.muted }]}>
+            Trial days remaining: {trialDaysRemaining}
+          </Text>
+        ) : null}
+        {Platform.OS !== "ios" ? (
+          <Text style={[styles.billingNote, { color: theme.colors.faint }]}>
+            Plan status and location quota are synced from your workspace account.
+          </Text>
+        ) : null}
       </View>
 
       {/* M24, M25, M26, M27: Operations */}
@@ -574,26 +824,76 @@ export function SettingsScreen({
 
             {isAdmin
               ? locations.map((loc) => (
-                  <TouchableOpacity
+                  <View
                     key={loc.id}
-                    onPress={() => openEditLocationForm(loc)}
                     style={[
                       styles.subLocationRow,
                       { backgroundColor: theme.colors.surface2 },
                     ]}
                   >
-                    <View style={{ flex: 1 }}>
+                    <TouchableOpacity
+                      onPress={() => openEditLocationForm(loc)}
+                      style={{ flex: 1 }}
+                    >
                       <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
                         {loc.name}
+                        {loc.active ? "" : " (Paused)"}
                       </Text>
                       <Text style={{ color: theme.colors.muted, ...type.caption }}>
                         {loc.address}
                       </Text>
-                    </View>
-                    <Text style={{ color: theme.colors.lavenderDeep, fontSize: 12, fontWeight: "700" }}>
-                      Edit
-                    </Text>
-                  </TouchableOpacity>
+                      {loc.openingHours ? (
+                        <Text style={{ color: theme.colors.faint, ...type.caption }}>
+                          {loc.openingHours}
+                        </Text>
+                      ) : null}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      disabled={togglingLocId === loc.id}
+                      onPress={() => void handleToggleLocationActive(loc)}
+                      style={[
+                        styles.locActionBtn,
+                        {
+                          borderColor: loc.active
+                            ? theme.colors.border
+                            : theme.colors.green,
+                          backgroundColor: theme.colors.surface,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: loc.active
+                            ? theme.colors.muted
+                            : theme.colors.green,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {togglingLocId === loc.id
+                          ? "..."
+                          : loc.active
+                            ? "Pause"
+                            : "Resume"}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      onPress={() => openEditLocationForm(loc)}
+                      style={styles.locEditLink}
+                    >
+                      <Text
+                        style={{
+                          color: theme.colors.lavenderDeep,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
+                        Edit
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 ))
               : null}
 
@@ -1012,6 +1312,20 @@ export function SettingsScreen({
                   },
                 ]}
               />
+              <TextInput
+                value={locOpeningHours}
+                onChangeText={setLocOpeningHours}
+                placeholder="Opening hours (optional, e.g. Mon-Fri 7am-4pm)"
+                placeholderTextColor={theme.colors.faint}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.text,
+                  },
+                ]}
+              />
               <View style={styles.rowGap}>
                 <TextInput
                   value={locLat}
@@ -1353,6 +1667,103 @@ export function SettingsScreen({
           </View>
         </View>
       </Modal>
+
+      {/* Hidden QA Server Settings Modal (7-tap version footer) */}
+      <Modal
+        visible={serverModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setServerModalOpen(false)}
+      >
+        <View style={styles.centerBackdrop}>
+          <View
+            style={[
+              styles.dialogCard,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <View style={styles.rowBetween}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                QA Server Settings
+              </Text>
+              <TouchableOpacity
+                onPress={() => setServerModalOpen(false)}
+                style={styles.closeIcon}
+              >
+                <Ionicons name="close" size={22} color={theme.colors.text} />
+              </TouchableOpacity>
+            </View>
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              API SERVER ORIGIN
+            </Text>
+            <TextInput
+              value={serverInput}
+              onChangeText={setServerInput}
+              placeholder={resolveApiOrigin()}
+              placeholderTextColor={theme.colors.faint}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.text,
+                },
+              ]}
+            />
+            {serverNotice ? (
+              <Text style={{ color: theme.colors.muted, ...type.caption }}>
+                {serverNotice}
+              </Text>
+            ) : null}
+            <View style={styles.rowGap}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => void handleSaveServer()}
+                style={[
+                  styles.primaryBtn,
+                  { backgroundColor: theme.colors.lavender, flex: 1 },
+                ]}
+              >
+                <Text style={{ color: theme.colors.darkText, fontWeight: "700" }}>
+                  Save Origin
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => void handleResetServer()}
+                style={[
+                  styles.secondaryBtn,
+                  {
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    flex: 1,
+                  },
+                ]}
+              >
+                <Text style={{ color: theme.colors.text, fontWeight: "600" }}>
+                  Reset Default
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <TouchableOpacity
+        activeOpacity={0.7}
+        onPress={handleVersionTap}
+        style={styles.versionFooter}
+      >
+        <Text style={{ color: theme.colors.faint, ...type.caption }}>
+          Stampies v1.0.0
+        </Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -1415,6 +1826,18 @@ const styles = StyleSheet.create({
   },
   label: {
     ...type.label,
+  },
+  locActionBtn: {
+    borderRadius: spacing.radiusPill,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 32,
+    paddingHorizontal: 10,
+  },
+  locEditLink: {
+    justifyContent: "center",
+    minHeight: 32,
+    paddingHorizontal: 4,
   },
   memberCard: {
     borderRadius: spacing.radiusInner,
@@ -1506,5 +1929,10 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     minHeight: 44,
+  },
+  versionFooter: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
   },
 });

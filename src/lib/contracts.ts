@@ -33,11 +33,24 @@ export interface LocationRecord {
   code: string;
   name: string;
   address: string;
+  openingHours?: string | null;
   lat: number | null;
   lng: number | null;
   timeZone: string;
   active: boolean;
 }
+
+export type StampIconKey =
+  | "coffee"
+  | "star"
+  | "heart"
+  | "croissant"
+  | "scissors"
+  | "dumbbell"
+  | "burger"
+  | "cocktail"
+  | "paw"
+  | "sparkle";
 
 export interface ProgramRecord {
   id: string;
@@ -52,6 +65,20 @@ export interface ProgramRecord {
   brandColor: string;
   foregroundColor: string;
   coverStyle: string;
+  stampIcon?: StampIconKey;
+  welcomeStamps?: number;
+  milestoneAt?: number | null;
+  milestoneReward?: string | null;
+  referralEnabled?: boolean;
+  referralBonusStamps?: number;
+  doubleStampDays?: number[];
+  doubleStampStartHour?: number | null;
+  doubleStampEndHour?: number | null;
+  termsText?: string | null;
+  autoWelcomeEnabled?: boolean;
+  autoBirthdayEnabled?: boolean;
+  autoWinbackEnabled?: boolean;
+  autoExpiryWarnEnabled?: boolean;
   photoUrl: string | null;
   logoUrl: string | null;
   menuUrl: string | null;
@@ -76,21 +103,27 @@ export interface ProgramRecord {
 export interface MerchantPassView {
   membershipId: string;
   passId: string;
+  memberCode?: string | null;
   businessId: string;
   programId: string;
   programReward: string;
   customerName: string | null;
   stamps: number;
   target: number;
+  rewardsAvailable?: number;
   state: PassState;
   totalVisits: number;
   lastVisitAt: string | null;
   expiryIso: string | null;
+  expiresAt?: string | null;
   birthdayToday: boolean;
   birthdayMonth: number | null;
   birthdayDay: number | null;
   marketingOptIn: boolean;
   walletConnected: boolean;
+  staffNotes?: string | null;
+  isTest?: boolean;
+  referralUrl?: string | null;
 }
 
 export interface StampTransactionResult {
@@ -98,9 +131,32 @@ export interface StampTransactionResult {
   duplicate: boolean;
   balance: number;
   target: number;
+  effectiveCount?: number;
+  earnedRewards?: number;
+  rewardsAvailable?: number;
+  doubleStampApplied?: boolean;
+  referralAwarded?: boolean;
   rewardAvailable: boolean;
   state: PassState;
   walletQueued: boolean;
+}
+
+export interface RecentCounterEvent {
+  id: string;
+  kind: "stamp" | "redeem" | "undo" | "bonus" | "milestone" | "referral";
+  delta: number;
+  method: StampMethod;
+  membershipId: string;
+  passId: string;
+  memberCode: string | null;
+  customerName: string;
+  previousBalance: number;
+  nextBalance: number;
+  locationName: string | null;
+  staffName: string;
+  isReversed: boolean;
+  canUndo: boolean;
+  createdAt: string;
 }
 
 export interface AnalyticsSummary {
@@ -112,14 +168,23 @@ export interface AnalyticsSummary {
   redemptionCount: number;
   redemptionRate: number;
   split: Record<StampMethod, number>;
+  peakHours?: Array<{ hour: number; stamps: number }>;
+  staffLeaderboard?: Array<{
+    staffId: string | null;
+    staffName: string;
+    stamps: number;
+    redemptions: number;
+  }>;
   series: Array<{ label: string; date: string; stamps: number }>;
   recent: Array<{
     id: string;
     customerName: string;
     passId: string;
+    memberCode?: string | null;
     membershipId: string;
     method: StampMethod;
-    kind: "stamp" | "redeem";
+    kind: "stamp" | "redeem" | "undo" | "bonus" | "milestone" | "referral";
+    delta?: number;
     createdAt: string;
     staffName: string;
   }>;

@@ -27,7 +27,42 @@ import { spacing, type, useTheme } from "../theme";
 
 type SubTab = "overview" | "customers" | "campaigns";
 type RangeKey = "7d" | "30d" | "90d" | "all";
-type CustomerFilter = "all" | "reward-ready" | "lapsed" | "birthdays" | "opted-in";
+type CustomerFilter =
+  | "all"
+  | "reward-ready"
+  | "lapsed"
+  | "birthdays"
+  | "opted-in"
+  | "vip"
+  | "new";
+type CampaignKind = "winback" | "birthday" | "broadcast";
+type CampaignSegment =
+  | "all"
+  | "lapsed"
+  | "reward-ready"
+  | "birthdays"
+  | "vip"
+  | "new";
+type CampaignChannel = "both" | "wallet" | "email";
+
+function formatHourLabel(hour: number): string {
+  const h = ((hour % 24) + 24) % 24;
+  if (h === 0) return "12 AM";
+  if (h < 12) return `${h} AM`;
+  if (h === 12) return "12 PM";
+  return `${h - 12} PM`;
+}
+
+function formatMemberLabel(
+  memberCode: string | null | undefined,
+  passId: string,
+): string {
+  if (memberCode && memberCode.trim() !== "") {
+    return `#${memberCode.trim()}`;
+  }
+  const cleaned = passId.replace(/^stp_/i, "").slice(0, 8);
+  return cleaned ? `#${cleaned}` : "Member";
+}
 
 interface AnalyticsScreenProps {
   merchant: MerchantSummary;
@@ -63,10 +98,17 @@ export function AnalyticsScreen({
   const [auditReason, setAuditReason] = useState("");
   const [managerBusy, setManagerBusy] = useState(false);
   const [detailFeedback, setDetailFeedback] = useState<string | null>(null);
+  const [staffNotesInput, setStaffNotesInput] = useState("");
+  const [savingNotes, setSavingNotes] = useState(false);
 
   // M22 Campaigns state
   const [campaigns, setCampaigns] = useState<CampaignRecord[]>([]);
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
+  const [campaignKind, setCampaignKind] = useState<CampaignKind>("winback");
+  const [campaignSegment, setCampaignSegment] =
+    useState<CampaignSegment>("lapsed");
+  const [campaignChannel, setCampaignChannel] =
+    useState<CampaignChannel>("both");
   const [campaignMsg, setCampaignMsg] = useState(
     "We miss you! Drop in this week for a bonus stamp on your loyalty card.",
   );
@@ -148,6 +190,7 @@ export function AnalyticsScreen({
         membershipId,
       );
       setDetail(res);
+      setStaffNotesInput(res.customer.staffNotes ?? "");
     } catch (err) {
       setCustomersError(
         err instanceof ApiError
@@ -156,6 +199,42 @@ export function AnalyticsScreen({
       );
     } finally {
       setDetailLoading(false);
+    }
+  }
+
+  async function handleSaveStaffNotes() {
+    if (!detail) return;
+    setSavingNotes(true);
+    setDetailFeedback(null);
+    try {
+      const cleaned = staffNotesInput.trim() || null;
+      const res = await apiClient.updateCustomerNotes(
+        merchant.businessId,
+        detail.customer.membershipId,
+        cleaned,
+      );
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              customer: { ...prev.customer, staffNotes: res.staffNotes },
+            }
+          : prev,
+      );
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.membershipId === detail.customer.membershipId
+            ? { ...c, staffNotes: res.staffNotes }
+            : c,
+        ),
+      );
+      setDetailFeedback("Staff notes saved.");
+    } catch (err) {
+      setDetailFeedback(
+        err instanceof ApiError ? err.message : "Could not save staff notes.",
+      );
+    } finally {
+      setSavingNotes(false);
     }
   }
 
@@ -219,15 +298,18 @@ export function AnalyticsScreen({
     }
   }
 
-  async function handleSendWinback() {
+  async function handleSendCampaign() {
     if (campaignMsg.trim().length < 5) {
-      setCampaignReceipt("Enter a win-back message of at least 5 characters.");
+      setCampaignReceipt("Enter a campaign message of at least 5 characters.");
       return;
     }
     setSendingCampaign(true);
     setCampaignReceipt(null);
     try {
-      const res = await apiClient.sendWinbackCampaign(merchant.businessId, {
+      const res = await apiClient.sendCampaign(merchant.businessId, {
+        kind: campaignKind,
+        segment: campaignSegment,
+        channel: campaignChannel,
         message: campaignMsg.trim(),
       });
       setCampaignReceipt(
@@ -238,12 +320,19 @@ export function AnalyticsScreen({
       setCampaignReceipt(
         err instanceof ApiError
           ? err.message
-          : "Could not queue win-back campaign.",
+          : "Could not queue campaign.",
       );
     } finally {
       setSendingCampaign(false);
     }
   }
+
+  const topPeakHours = analytics?.peakHours
+    ? [...analytics.peakHours]
+        .filter((h) => h.stamps > 0)
+        .sort((a, b) => b.stamps - a.stamps)
+        .slice(0, 4)
+    : [];
 
   const splitTotal = analytics
     ? analytics.split.QR + analytics.split.Staff + analytics.split.NFC
@@ -566,6 +655,107 @@ export function AnalyticsScreen({
                 })}
               </View>
 
+              {/* Peak Hours */}
+              {topPeakHours.length > 0 ? (
+                <View
+                  style={[
+                    styles.card,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[styles.sectionTitle, { color: theme.colors.text }]}
+                  >
+                    Peak Hours
+                  </Text>
+                  <View style={styles.peakGrid}>
+                    {topPeakHours.map((slot) => (
+                      <View
+                        key={slot.hour}
+                        style={[
+                          styles.peakPill,
+                          {
+                            backgroundColor: theme.colors.surface2,
+                            borderColor: theme.colors.border,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: theme.colors.text,
+                            fontSize: 15,
+                            fontWeight: "700",
+                          }}
+                        >
+                          {formatHourLabel(slot.hour)}
+                        </Text>
+                        <Text
+                          style={{ color: theme.colors.muted, ...type.caption }}
+                        >
+                          {slot.stamps} {slot.stamps === 1 ? "stamp" : "stamps"}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Staff Leaderboard */}
+              {analytics.staffLeaderboard &&
+              analytics.staffLeaderboard.length > 0 ? (
+                <View
+                  style={[
+                    styles.card,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[styles.sectionTitle, { color: theme.colors.text }]}
+                  >
+                    Staff Leaderboard
+                  </Text>
+                  {analytics.staffLeaderboard.map((entry, idx) => (
+                    <View
+                      key={entry.staffId ?? `${entry.staffName}-${idx}`}
+                      style={[
+                        styles.recentRow,
+                        { borderBottomColor: theme.colors.border },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.rankBadge,
+                          { color: theme.colors.lavenderDeep },
+                        ]}
+                      >
+                        #{idx + 1}
+                      </Text>
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{
+                            color: theme.colors.text,
+                            ...type.bodyStrong,
+                          }}
+                        >
+                          {entry.staffName}
+                        </Text>
+                        <Text
+                          style={{ color: theme.colors.muted, ...type.caption }}
+                        >
+                          {entry.stamps} stamps - {entry.redemptions} redemptions
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
               {/* Recent Activity */}
               <View
                 style={[
@@ -664,6 +854,8 @@ export function AnalyticsScreen({
                 { key: "lapsed", label: "Lapsed" },
                 { key: "birthdays", label: "Birthdays" },
                 { key: "opted-in", label: "Opted-In" },
+                { key: "vip", label: "VIP" },
+                { key: "new", label: "New" },
               ] as const
             ).map((f) => {
               const active = filter === f.key;
@@ -731,35 +923,56 @@ export function AnalyticsScreen({
                 ]}
               >
                 <View style={styles.rowBetween}>
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
                     <Text
                       style={{ color: theme.colors.text, ...type.bodyStrong }}
                     >
                       {c.customerName || "Anonymous Pass Holder"}
                     </Text>
                     <Text style={{ color: theme.colors.muted, ...type.caption }}>
-                      {c.stamps} / {c.target} stamps - {c.totalVisits} visits -{" "}
+                      {formatMemberLabel(c.memberCode, c.passId)} - {c.stamps} /{" "}
+                      {c.target} stamps - {c.totalVisits} visits -{" "}
                       {c.marketingOptIn ? "Opted in" : "No marketing"}
                     </Text>
                   </View>
-                  <View
-                    style={[
-                      styles.statePill,
-                      { backgroundColor: theme.colors.surface2 },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color:
-                          c.state === "reward-earned"
-                            ? theme.colors.green
-                            : theme.colors.muted,
-                        fontSize: 11,
-                        fontWeight: "700",
-                      }}
+                  <View style={styles.badgeCol}>
+                    {(c.rewardsAvailable ?? 0) > 0 ? (
+                      <View
+                        style={[
+                          styles.statePill,
+                          { backgroundColor: "rgba(61,220,151,0.16)" },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: theme.colors.green,
+                            fontSize: 11,
+                            fontWeight: "700",
+                          }}
+                        >
+                          {c.rewardsAvailable} ready
+                        </Text>
+                      </View>
+                    ) : null}
+                    <View
+                      style={[
+                        styles.statePill,
+                        { backgroundColor: theme.colors.surface2 },
+                      ]}
                     >
-                      {String(c.state || "active").toUpperCase()}
-                    </Text>
+                      <Text
+                        style={{
+                          color:
+                            c.state === "reward-earned"
+                              ? theme.colors.green
+                              : theme.colors.muted,
+                          fontSize: 11,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {String(c.state || "active").toUpperCase()}
+                      </Text>
+                    </View>
                   </View>
                 </View>
               </TouchableOpacity>
@@ -781,17 +994,141 @@ export function AnalyticsScreen({
             ]}
           >
             <Text style={[styles.label, { color: theme.colors.muted }]}>
-              WIN-BACK CAMPAIGN (OPTED-IN CUSTOMERS ONLY)
+              CAMPAIGN COMPOSER (OPTED-IN CUSTOMERS ONLY)
             </Text>
             <Text style={{ color: theme.colors.muted, ...type.caption }}>
               Messages are only queued for customers who explicitly opted in and
               have an active Wallet push or email channel.
             </Text>
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              CAMPAIGN KIND
+            </Text>
+            <View style={styles.chipRow}>
+              {(
+                [
+                  { key: "winback", label: "Win-Back" },
+                  { key: "birthday", label: "Birthday" },
+                  { key: "broadcast", label: "Broadcast" },
+                ] as const
+              ).map((opt) => {
+                const active = campaignKind === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    onPress={() => setCampaignKind(opt.key)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active
+                          ? theme.colors.lavender
+                          : theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: active ? theme.colors.darkText : theme.colors.text,
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              SEGMENT
+            </Text>
+            <View style={styles.chipRow}>
+              {(
+                [
+                  { key: "all", label: "All" },
+                  { key: "lapsed", label: "Lapsed" },
+                  { key: "reward-ready", label: "Reward Ready" },
+                  { key: "birthdays", label: "Birthdays" },
+                  { key: "vip", label: "VIP" },
+                  { key: "new", label: "New" },
+                ] as const
+              ).map((opt) => {
+                const active = campaignSegment === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    onPress={() => setCampaignSegment(opt.key)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active
+                          ? theme.colors.lavender
+                          : theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: active ? theme.colors.darkText : theme.colors.text,
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              CHANNEL
+            </Text>
+            <View style={styles.chipRow}>
+              {(
+                [
+                  { key: "both", label: "Wallet + Email" },
+                  { key: "wallet", label: "Wallet Only" },
+                  { key: "email", label: "Email Only" },
+                ] as const
+              ).map((opt) => {
+                const active = campaignChannel === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    onPress={() => setCampaignChannel(opt.key)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active
+                          ? theme.colors.lavender
+                          : theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: active ? theme.colors.darkText : theme.colors.text,
+                        fontSize: 12,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
             <TextInput
               value={campaignMsg}
               onChangeText={setCampaignMsg}
               multiline
-              placeholder="Write your win-back offer..."
+              placeholder="Write your campaign message..."
               placeholderTextColor={theme.colors.faint}
               style={[
                 styles.input,
@@ -819,7 +1156,7 @@ export function AnalyticsScreen({
             <TouchableOpacity
               accessibilityRole="button"
               disabled={sendingCampaign || !canManagePasses}
-              onPress={() => void handleSendWinback()}
+              onPress={() => void handleSendCampaign()}
               style={[
                 styles.primaryBtn,
                 {
@@ -841,7 +1178,7 @@ export function AnalyticsScreen({
                     fontSize: 14,
                   }}
                 >
-                  Queue Win-Back Campaign
+                  Queue Campaign
                 </Text>
               )}
             </TouchableOpacity>
@@ -948,10 +1285,64 @@ export function AnalyticsScreen({
                     {detail.customer.customerName || "Anonymous Pass Holder"}
                   </Text>
                   <Text style={{ color: theme.colors.muted, ...type.caption }}>
-                    Pass ID: {detail.customer.passId} - Balance:{" "}
-                    {detail.customer.stamps} / {detail.customer.target} (
-                    {detail.customer.state})
+                    Member:{" "}
+                    {formatMemberLabel(
+                      detail.customer.memberCode,
+                      detail.customer.passId,
+                    )}{" "}
+                    - Balance: {detail.customer.stamps} /{" "}
+                    {detail.customer.target} ({detail.customer.state})
+                    {(detail.customer.rewardsAvailable ?? 0) > 0
+                      ? ` - ${detail.customer.rewardsAvailable} ready`
+                      : ""}
                   </Text>
+                </View>
+
+                <View style={{ gap: 8 }}>
+                  <Text style={[styles.label, { color: theme.colors.muted }]}>
+                    STAFF NOTES
+                  </Text>
+                  <View style={styles.rowGap}>
+                    <TextInput
+                      value={staffNotesInput}
+                      onChangeText={setStaffNotesInput}
+                      placeholder="Add internal notes (e.g. Oat latte, extra hot)"
+                      placeholderTextColor={theme.colors.faint}
+                      style={[
+                        styles.input,
+                        {
+                          backgroundColor: theme.colors.surface2,
+                          borderColor: theme.colors.border,
+                          color: theme.colors.text,
+                        },
+                      ]}
+                    />
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      disabled={savingNotes}
+                      onPress={() => void handleSaveStaffNotes()}
+                      style={[
+                        styles.primaryBtn,
+                        { backgroundColor: theme.colors.lavender },
+                      ]}
+                    >
+                      {savingNotes ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={theme.colors.darkText}
+                        />
+                      ) : (
+                        <Text
+                          style={{
+                            color: theme.colors.darkText,
+                            fontWeight: "700",
+                          }}
+                        >
+                          Save
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
                 </View>
 
                 {canManagePasses ? (
@@ -1004,17 +1395,18 @@ export function AnalyticsScreen({
                         </Text>
                       </TouchableOpacity>
                     </View>
-                    {detailFeedback ? (
-                      <Text
-                        style={{
-                          color: theme.colors.lavenderDeep,
-                          ...type.caption,
-                        }}
-                      >
-                        {detailFeedback}
-                      </Text>
-                    ) : null}
                   </View>
+                ) : null}
+
+                {detailFeedback ? (
+                  <Text
+                    style={{
+                      color: theme.colors.lavenderDeep,
+                      ...type.caption,
+                    }}
+                  >
+                    {detailFeedback}
+                  </Text>
                 ) : null}
 
                 <Text style={[styles.label, { color: theme.colors.muted }]}>
@@ -1063,6 +1455,10 @@ export function AnalyticsScreen({
 }
 
 const styles = StyleSheet.create({
+  badgeCol: {
+    alignItems: "flex-end",
+    gap: 4,
+  },
   card: {
     borderRadius: spacing.radiusCard,
     borderWidth: 1,
@@ -1140,12 +1536,31 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     minHeight: spacing.touchMin,
   },
+  peakGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  peakPill: {
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
+    flexBasis: "47%",
+    flexGrow: 1,
+    gap: 2,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
   primaryBtn: {
     alignItems: "center",
     borderRadius: spacing.radiusPill,
     justifyContent: "center",
     minHeight: 48,
     paddingHorizontal: 16,
+  },
+  rankBadge: {
+    fontSize: 14,
+    fontWeight: "700",
+    width: 30,
   },
   recentRow: {
     alignItems: "center",

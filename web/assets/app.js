@@ -49,6 +49,9 @@
     customers: [],
     customerDetail: null,
     campaigns: [],
+    campaignKind: "broadcast",
+    campaignSegment: "all",
+    campaignChannel: "both",
     customerFilter: "all",
     customerQuery: "",
     billing: null,
@@ -118,6 +121,40 @@
     return data;
   }
 
+  async function apiText(path, options) {
+    const opts = Object.assign({ headers: {} }, options || {});
+    if (state.session && state.session.accessToken) {
+      opts.headers.Authorization = `Bearer ${state.session.accessToken}`;
+    }
+    const res = await fetch(UI.apiUrl(path), opts);
+    if (res.status === 401 && state.session && state.session.refreshToken && !opts._retried) {
+      const refreshed = await fetch(UI.apiUrl("/api/v1/auth/refresh"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: state.session.refreshToken }),
+      });
+      if (refreshed.ok) {
+        const nextTokens = await refreshed.json();
+        saveSession(Object.assign({}, state.session, nextTokens));
+        opts._retried = true;
+        return apiText(path, opts);
+      }
+      saveSession(null);
+    }
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = `Request failed (${res.status})`;
+      try {
+        const parsed = text ? JSON.parse(text) : null;
+        if (parsed && parsed.error && parsed.error.message) msg = parsed.error.message;
+      } catch {
+        // non-JSON error body
+      }
+      throw new Error(msg);
+    }
+    return text;
+  }
+
   function setFeedback(notice, error) {
     state.notice = notice || null;
     state.error = error || null;
@@ -150,8 +187,15 @@
     state.detail = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}`);
     if (state.tab === "overview") await loadAnalytics();
     if (state.tab === "customers") await loadCustomers();
+    if (state.tab === "campaigns") await loadCampaigns();
     if (state.tab === "billing") await loadBilling();
     if (state.tab === "settings") await loadSettings();
+  }
+
+  async function loadCampaigns() {
+    if (!state.activeBusinessId) return;
+    const campRes = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/campaigns`).catch(() => ({ campaigns: [] }));
+    state.campaigns = Array.isArray(campRes) ? campRes : (campRes && campRes.campaigns) || [];
   }
 
   async function loadAnalytics() {
@@ -584,6 +628,57 @@
             </div>
             <div class="grid grid-2">
               <div class="field">
+                <label for="studio-stamp-icon">Stamp icon</label>
+                <select id="studio-stamp-icon" class="select">
+                  ${[
+                    { value: "coffee", label: "Coffee" },
+                    { value: "star", label: "Star" },
+                    { value: "heart", label: "Heart" },
+                    { value: "croissant", label: "Croissant" },
+                    { value: "scissors", label: "Scissors" },
+                    { value: "dumbbell", label: "Dumbbell" },
+                    { value: "burger", label: "Burger" },
+                    { value: "cocktail", label: "Cocktail" },
+                    { value: "paw", label: "Paw" },
+                    { value: "sparkle", label: "Sparkle" },
+                  ]
+                    .map((ic) => `<option value="${ic.value}" ${(program.stampIcon || "coffee") === ic.value ? "selected" : ""}>${ic.label}</option>`)
+                    .join("")}
+                </select>
+              </div>
+              <div class="field">
+                <label for="studio-welcome-stamps">Welcome bonus stamps (0-3)</label>
+                <select id="studio-welcome-stamps" class="select tabular">
+                  ${[0, 1, 2, 3]
+                    .map((n) => `<option value="${n}" ${Number(program.welcomeStamps || 0) === n ? "selected" : ""}>${n === 0 ? "0 (None)" : `+${n} ${n === 1 ? "stamp" : "stamps"}`}</option>`)
+                    .join("")}
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-2">
+              <div class="field">
+                <label for="studio-milestone-at">Mid-card milestone stamp (optional)</label>
+                <input id="studio-milestone-at" class="input tabular" type="number" min="1" max="11" value="${program.milestoneAt != null ? Number(program.milestoneAt) : ""}" placeholder="e.g. 4">
+              </div>
+              <div class="field">
+                <label for="studio-milestone-reward">Milestone reward (optional)</label>
+                <input id="studio-milestone-reward" class="input" type="text" maxlength="160" value="${UI.escapeHtml(program.milestoneReward || "")}" placeholder="e.g. Free size upgrade">
+              </div>
+            </div>
+            <div class="grid grid-2">
+              <div class="field">
+                <label class="checkbox-row" for="studio-referral-enabled" style="margin-top: 22px;">
+                  <input id="studio-referral-enabled" type="checkbox" ${program.referralEnabled ? "checked" : ""}>
+                  <span class="small">Enable Refer-a-Friend bonus stamps</span>
+                </label>
+              </div>
+              <div class="field">
+                <label for="studio-referral-bonus">Referral bonus stamps (1-5)</label>
+                <input id="studio-referral-bonus" class="input tabular" type="number" min="1" max="5" value="${Number(program.referralBonusStamps || 1)}">
+              </div>
+            </div>
+            <div class="grid grid-2">
+              <div class="field">
                 <label for="studio-menu">Menu URL (optional)</label>
                 <input id="studio-menu" class="input" type="url" value="${UI.escapeHtml(program.menuUrl || "")}" placeholder="https://yourcafe.com.au/menu">
               </div>
@@ -633,6 +728,7 @@
             <div class="row mt-2">
               <button type="submit" class="btn btn-secondary">Save Changes</button>
               <button type="button" class="btn btn-primary" id="studio-publish">${program.status === "active" ? "Republish / Refresh Passes" : "Publish Program"}</button>
+              <button type="button" class="btn btn-secondary" id="studio-standee" ${program.id ? "" : "disabled"}>Print A5 Counter Standee</button>
               ${program.status === "active" ? `<button type="button" class="btn btn-ghost btn-sm" id="studio-pause">Pause Program</button>` : ""}
             </div>
             ${program.publicCode && program.status === "active" ? `
@@ -793,43 +889,77 @@
     `;
   }
 
+  function formatMemberCode(customer) {
+    if (customer && customer.memberCode) return `#${String(customer.memberCode).replace(/^#/, "")}`;
+    const raw = String(customer?.passId || "").replace(/^stp_/i, "").slice(0, 6).toUpperCase();
+    return raw ? `#${raw}` : "-";
+  }
+
+  function csvCell(value) {
+    const str = String(value == null ? "" : value);
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
   function renderCustomersTab() {
     const d = state.customerDetail;
+    const filters = [
+      { value: "all", label: "All" },
+      { value: "reward-ready", label: "Reward Ready" },
+      { value: "vip", label: "VIP" },
+      { value: "new", label: "New" },
+      { value: "lapsed", label: "Lapsed" },
+      { value: "birthdays", label: "Birthdays" },
+      { value: "opted-in", label: "Opted In" },
+    ];
     return `
       <div class="stack">
         <div class="row-between">
           <h2 class="page-title mb-0">Customers</h2>
-          <form id="customer-search-form" class="row">
-            <input id="customer-query" class="input" style="width: 210px;" type="search" value="${UI.escapeHtml(state.customerQuery)}" placeholder="Search name or pass">
-            <select id="customer-filter" class="select" style="width: auto;">
-              ${["all", "reward-ready", "lapsed", "birthdays", "opted-in"]
-                .map((f) => `<option value="${f}" ${state.customerFilter === f ? "selected" : ""}>${f}</option>`)
-                .join("")}
-            </select>
-            <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
-          </form>
+          <div class="row">
+            <form id="customer-search-form" class="row">
+              <input id="customer-query" class="input" style="width: 210px;" type="search" value="${UI.escapeHtml(state.customerQuery)}" placeholder="Search name, #code, or pass">
+              <select id="customer-filter" class="select" style="width: auto;">
+                ${filters
+                  .map((f) => `<option value="${f.value}" ${state.customerFilter === f.value ? "selected" : ""}>${f.label}</option>`)
+                  .join("")}
+              </select>
+              <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
+            </form>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-export-customers-csv">Export CSV</button>
+          </div>
         </div>
 
         <div class="card">
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Member</th><th>Balance</th><th>State</th><th>Visits</th><th>Marketing</th><th></th></tr>
+                <tr><th>Member</th><th>Balance</th><th>Banked</th><th>State</th><th>Visits</th><th>Marketing</th><th></th></tr>
               </thead>
               <tbody>
                 ${state.customers.length === 0
-                  ? `<tr><td colspan="6" class="muted">No customers match this filter.</td></tr>`
+                  ? `<tr><td colspan="7" class="muted">No customers match this filter.</td></tr>`
                   : state.customers
-                      .map((c) => `
+                      .map((c) => {
+                        const banked = Math.max(0, Number(c.rewardsAvailable || 0));
+                        return `
                         <tr>
-                          <td><strong>${UI.escapeHtml(c.customerName || "Anonymous")}</strong><br><span class="caption mono">${UI.escapeHtml(c.passId || "")}</span></td>
+                          <td>
+                            <strong>${UI.escapeHtml(c.customerName || "Anonymous")}</strong>
+                            <span class="badge badge-accent mono" style="margin-left: 6px;">${UI.escapeHtml(formatMemberCode(c))}</span>
+                            ${c.email ? `<br><span class="caption">${UI.escapeHtml(c.email)}</span>` : ""}
+                          </td>
                           <td class="tabular">${Number(c.balance || 0)} / ${Number(c.target || 8)}</td>
-                          <td><span class="badge ${c.rewardReady ? "badge-green" : c.status === "blocked" ? "badge-red" : "badge-accent"}">${UI.escapeHtml(c.rewardReady ? "Reward Ready" : c.status === "blocked" ? "Voided" : c.state || "active")}</span></td>
+                          <td class="tabular">${banked > 0 ? `<span class="badge badge-green">${banked} ready</span>` : "0"}</td>
+                          <td><span class="badge ${c.rewardReady || banked > 0 ? "badge-green" : c.status === "blocked" ? "badge-red" : "badge-accent"}">${UI.escapeHtml(c.rewardReady || banked > 0 ? "Reward Ready" : c.status === "blocked" ? "Voided" : c.state || "active")}</span></td>
                           <td class="tabular">${Number(c.totalVisits || 0)}</td>
                           <td>${c.marketingOptIn ? "Opted In" : "No"}</td>
                           <td><button type="button" class="btn btn-secondary btn-sm" data-open-customer="${UI.escapeHtml(c.membershipId || c.id)}">Inspect</button></td>
                         </tr>
-                      `)
+                      `;
+                      })
                       .join("")}
               </tbody>
             </table>
@@ -840,8 +970,8 @@
           <div class="card">
             <div class="row-between">
               <div>
-                <h3 class="section-title mb-0">${UI.escapeHtml(d.customer.customerName || "Anonymous Member")}</h3>
-                <p class="caption mono mb-0">${UI.escapeHtml(d.customer.passId)} - Balance ${Number(d.customer.balance || 0)} / ${Number(d.customer.target || 8)}</p>
+                <h3 class="section-title mb-0">${UI.escapeHtml(d.customer.customerName || "Anonymous Member")} <span class="badge badge-accent mono">${UI.escapeHtml(formatMemberCode(d.customer))}</span></h3>
+                <p class="caption mono mb-0">${UI.escapeHtml(d.customer.passId)} - Balance ${Number(d.customer.balance || 0)} / ${Number(d.customer.target || 8)} - Banked Rewards: ${Number(d.customer.rewardsAvailable || 0)}</p>
               </div>
               <button type="button" class="btn btn-ghost btn-sm" id="close-customer-detail">Close</button>
             </div>
@@ -862,30 +992,80 @@
             </div>
           </div>
         ` : ""}
+      </div>
+    `;
+  }
 
-        <form id="winback-form" class="card">
-          <h3 class="section-title">Send Win-Back Campaign (Opted-In Only)</h3>
+  function renderCampaignsTab() {
+    const kinds = [
+      { value: "broadcast", label: "Broadcast" },
+      { value: "winback", label: "Win-Back" },
+      { value: "birthday", label: "Birthday" },
+    ];
+    const segments = [
+      { value: "all", label: "All Opted-In Customers" },
+      { value: "lapsed", label: "Lapsed Customers" },
+      { value: "reward-ready", label: "Reward Ready" },
+      { value: "birthdays", label: "Birthdays This Month" },
+      { value: "vip", label: "VIP Members" },
+      { value: "new", label: "New Members (7d)" },
+    ];
+    const channels = [
+      { value: "both", label: "Wallet Push + Email" },
+      { value: "wallet", label: "Wallet Push Only" },
+      { value: "email", label: "Email Only" },
+    ];
+
+    return `
+      <div class="stack">
+        <div>
+          <h2 class="page-title mb-0">Campaigns</h2>
+          <p class="small muted mb-0">Send targeted offers to opted-in members via Wallet lock-screen notifications and email.</p>
+        </div>
+
+        <form id="campaign-send-form" class="card">
+          <h3 class="section-title">Compose Campaign (Opted-In Only)</h3>
           <p class="caption">Spam Act 2003: Only customers who explicitly ticked marketing consent will be queued.</p>
-          <div class="field">
-            <label for="winback-message">Offer message</label>
-            <textarea id="winback-message" class="textarea" required placeholder="We miss you! Show your card this week for double stamps."></textarea>
-          </div>
-          <button type="submit" class="btn btn-primary">Send to Opted-In Customers</button>
-        </form>
-
-        ${state.campaigns.length > 0 ? `
-          <div class="card">
-            <h3 class="section-title">Recent Campaigns</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Message</th><th>Queued</th><th>Skipped Opt-Out</th><th>Time</th></tr></thead>
-                <tbody>
-                  ${state.campaigns.slice(0, 10).map((c) => `<tr><td>${UI.escapeHtml(c.message)}</td><td class="tabular">${Number(c.queued || 0)}</td><td class="tabular">${Number(c.skippedOptOut || 0)}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(c.createdAt))}</td></tr>`).join("")}
-                </tbody>
-              </table>
+          <div class="grid grid-3 mt-2">
+            <div class="field">
+              <label for="campaign-kind">Kind</label>
+              <select id="campaign-kind" class="select">
+                ${kinds.map((k) => `<option value="${k.value}" ${state.campaignKind === k.value ? "selected" : ""}>${k.label}</option>`).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label for="campaign-segment">Segment</label>
+              <select id="campaign-segment" class="select">
+                ${segments.map((s) => `<option value="${s.value}" ${state.campaignSegment === s.value ? "selected" : ""}>${s.label}</option>`).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label for="campaign-channel">Channel</label>
+              <select id="campaign-channel" class="select">
+                ${channels.map((ch) => `<option value="${ch.value}" ${state.campaignChannel === ch.value ? "selected" : ""}>${ch.label}</option>`).join("")}
+              </select>
             </div>
           </div>
-        ` : ""}
+          <div class="field">
+            <label for="campaign-message">Offer message (max 320 chars)</label>
+            <textarea id="campaign-message" class="textarea" maxlength="320" required placeholder="We miss you! Show your card this week for double stamps."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary">Send Campaign</button>
+        </form>
+
+        <div class="card">
+          <h3 class="section-title">Recent Campaigns</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Kind</th><th>Message</th><th>Queued</th><th>Skipped Opt-Out</th><th>Rate Limited</th><th>Time</th></tr></thead>
+              <tbody>
+                ${state.campaigns.length === 0
+                  ? `<tr><td colspan="6" class="muted">No campaigns sent yet.</td></tr>`
+                  : state.campaigns.slice(0, 20).map((c) => `<tr><td><span class="badge badge-accent">${UI.escapeHtml(c.kind || "broadcast")}</span></td><td>${UI.escapeHtml(c.message)}</td><td class="tabular">${Number(c.queued || 0)}</td><td class="tabular">${Number(c.skippedOptOut || 0)}</td><td class="tabular">${Number(c.skippedRateLimit || 0)}</td><td class="tabular">${UI.escapeHtml(UI.formatAuDate(c.createdAt))}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -1088,6 +1268,7 @@
       { id: "kit", label: "Counter QR Kit" },
       { id: "stamper", label: "Web Stamper" },
       { id: "customers", label: "Customers" },
+      { id: "campaigns", label: "Campaigns" },
       { id: "billing", label: "Billing & GST" },
       { id: "settings", label: "Team & Settings" },
     ];
@@ -1098,6 +1279,7 @@
     else if (state.tab === "kit") panelHtml = renderCounterKitTab();
     else if (state.tab === "stamper") panelHtml = renderStamperTab();
     else if (state.tab === "customers") panelHtml = renderCustomersTab();
+    else if (state.tab === "campaigns") panelHtml = renderCampaignsTab();
     else if (state.tab === "billing") panelHtml = renderBillingTab();
     else if (state.tab === "settings") panelHtml = renderSettingsTab();
 
@@ -1369,6 +1551,7 @@
         try {
           if (state.tab === "overview") await loadAnalytics();
           if (state.tab === "customers") await loadCustomers();
+          if (state.tab === "campaigns") await loadCampaigns();
           if (state.tab === "billing") await loadBilling();
           if (state.tab === "settings") await loadSettings();
         } catch (err) {
@@ -1473,6 +1656,8 @@
         };
         const bdayReward = optVal("studio-bday-reward");
         const expiryIso = optVal("studio-expiry");
+        const milestoneAtRaw = optVal("studio-milestone-at");
+        const milestoneAt = milestoneAtRaw && Number.isInteger(Number(milestoneAtRaw)) ? Number(milestoneAtRaw) : null;
         try {
           await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/programs/${encodeURIComponent(program.id)}`, {
             method: "PATCH",
@@ -1484,6 +1669,12 @@
               cooldownSeconds: Number(document.getElementById("studio-cooldown")?.value ?? 60),
               brandColor: document.getElementById("studio-color").value,
               coverStyle: document.getElementById("studio-cover").value,
+              stampIcon: document.getElementById("studio-stamp-icon")?.value || "coffee",
+              welcomeStamps: Number(document.getElementById("studio-welcome-stamps")?.value || 0),
+              milestoneAt,
+              milestoneReward: optVal("studio-milestone-reward"),
+              referralEnabled: Boolean(document.getElementById("studio-referral-enabled")?.checked),
+              referralBonusStamps: Math.max(1, Math.min(5, Number(document.getElementById("studio-referral-bonus")?.value || 1))),
               menuUrl: optVal("studio-menu"),
               feedbackUrl: optVal("studio-feedback"),
               wifiSsid: optVal("studio-wifi-ssid"),
@@ -1494,7 +1685,7 @@
               geofenceMessage: optVal("studio-geo-msg"),
               birthdayEnabled: Boolean(bdayReward),
               birthdayReward: bdayReward,
-              expiryPolicy: expiryIso ? "fixed_date" : "none",
+              expiryPolicy: expiryIso ? "fixed_date" : (program.expiryPolicy === "rolling_days" ? "rolling_days" : "none"),
               expiryIso,
             }),
           });
@@ -1504,6 +1695,32 @@
           setFeedback(null, err.message);
         }
         render();
+      });
+    }
+
+    const studioStandee = document.getElementById("studio-standee");
+    if (studioStandee) {
+      studioStandee.addEventListener("click", async () => {
+        const program = (state.detail?.programs || [])[0];
+        if (!program || !program.id) return;
+        const win = window.open("", "_blank");
+        try {
+          const html = await apiText(
+            `/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/programs/${encodeURIComponent(program.id)}/standee`,
+          );
+          const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+          const blobUrl = URL.createObjectURL(blob);
+          if (win) {
+            win.location.href = blobUrl;
+          } else {
+            window.open(blobUrl, "_blank", "noopener");
+          }
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        } catch (err) {
+          if (win) win.close();
+          setFeedback(null, err.message);
+          render();
+        }
       });
     }
 
@@ -1851,18 +2068,86 @@
       });
     }
 
-    const winbackForm = document.getElementById("winback-form");
-    if (winbackForm) {
-      winbackForm.addEventListener("submit", async (e) => {
+    const custFilterSelect = document.getElementById("customer-filter");
+    if (custFilterSelect) {
+      custFilterSelect.addEventListener("change", async () => {
+        state.customerQuery = (document.getElementById("customer-query")?.value || "").trim();
+        state.customerFilter = custFilterSelect.value;
+        await loadCustomers().catch((err) => setFeedback(null, err.message));
+        render();
+      });
+    }
+
+    const exportCustCsvBtn = document.getElementById("btn-export-customers-csv");
+    if (exportCustCsvBtn) {
+      exportCustCsvBtn.addEventListener("click", () => {
+        const headers = [
+          "Member Code",
+          "Customer Name",
+          "Email",
+          "Pass ID",
+          "Balance",
+          "Target",
+          "Banked Rewards",
+          "State",
+          "Visits",
+          "Lifetime Stamps",
+          "Marketing Opt-In",
+          "Last Visit",
+        ];
+        const lines = [headers.map(csvCell).join(",")];
+        for (const c of state.customers || []) {
+          const row = [
+            formatMemberCode(c),
+            c.customerName || "Anonymous",
+            c.email || "",
+            c.passId || "",
+            Number(c.balance || 0),
+            Number(c.target || 8),
+            Math.max(0, Number(c.rewardsAvailable || 0)),
+            c.rewardReady || Number(c.rewardsAvailable || 0) > 0 ? "Reward Ready" : (c.status === "blocked" ? "Voided" : (c.state || "active")),
+            Number(c.totalVisits || 0),
+            Number(c.lifetimeStamps || 0),
+            c.marketingOptIn ? "Yes" : "No",
+            c.lastVisitAt || "",
+          ];
+          lines.push(row.map(csvCell).join(","));
+        }
+        const csv = lines.join("\r\n") + "\r\n";
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `stampies-customers-${state.customerFilter || "all"}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      });
+    }
+
+    const campaignSendForm = document.getElementById("campaign-send-form");
+    if (campaignSendForm) {
+      campaignSendForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const message = document.getElementById("winback-message").value.trim();
+        const kind = document.getElementById("campaign-kind")?.value || "broadcast";
+        const segment = document.getElementById("campaign-segment")?.value || "all";
+        const channel = document.getElementById("campaign-channel")?.value || "both";
+        const message = (document.getElementById("campaign-message")?.value || "").trim();
+        state.campaignKind = kind;
+        state.campaignSegment = segment;
+        state.campaignChannel = channel;
         try {
-          const res = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/campaigns/winback`, {
+          const res = await api(`/api/v1/merchants/${encodeURIComponent(state.activeBusinessId)}/campaigns/send`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message }),
+            body: JSON.stringify({ kind, segment, channel, message }),
           });
-          setFeedback(`Win-back queued for ${res.queued || 0} opted-in customers (skipped opt-out: ${res.skippedOptOut || 0}).`, null);
+          await loadCampaigns();
+          setFeedback(
+            `Campaign (${kind}/${segment}/${channel}) queued for ${Number(res.queued || 0)} opted-in customers (skipped opt-out: ${Number(res.skippedOptOut || 0)}, rate-limited: ${Number(res.skippedRateLimit || 0)}).`,
+            null,
+          );
         } catch (err) {
           setFeedback(null, err.message);
         }

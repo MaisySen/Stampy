@@ -81,6 +81,19 @@ export function renderPortalNotFoundPage({
   });
 }
 
+function formatExpiryDisclosure(program) {
+  if (!program) return "";
+  const policy = String(program.expiryPolicy || "").toLowerCase();
+  if (policy === "rolling_days" && Number(program.expiryDays) > 0) {
+    return `Stamps expire ${Number(program.expiryDays)} days after your last visit.`;
+  }
+  const fixedDate = program.expiryDate || program.expiryIso || "";
+  if (policy === "fixed_date" && fixedDate) {
+    return `Program stamps expire on ${fixedDate}.`;
+  }
+  return "";
+}
+
 export function renderEnrollPage({ publicCode, apiBase = "", initialData = null } = {}) {
   const safeCode = escapeHtml(publicCode);
   const ssrProgram = initialData?.program || null;
@@ -88,6 +101,8 @@ export function renderEnrollPage({ publicCode, apiBase = "", initialData = null 
   const bg = sanitizeHexColor(ssrProgram?.brandColor, "#154734");
   const ink = pickInkHex(bg);
   const target = Number(ssrProgram?.target) || 8;
+  const welcomeStamps = Math.max(0, Number(ssrProgram?.welcomeStamps) || 0);
+  const expiryDisclosure = formatExpiryDisclosure(ssrProgram);
   const businessName = ssrBusiness?.name || "Stampies Loyalty";
   const category = ssrBusiness?.category || "Loyalty Card";
   const rewardText = ssrProgram?.rewardText || "Loyalty Reward";
@@ -119,12 +134,12 @@ export function renderEnrollPage({ publicCode, apiBase = "", initialData = null 
             </div>
             <div class="pass-header-metric">
               <span class="pass-field-label">Stamps</span>
-              <span class="pass-field-value tabular" id="enroll-target-badge">0 / ${target}</span>
+              <span class="pass-field-value tabular" id="enroll-target-badge">${welcomeStamps} / ${target}</span>
             </div>
           </div>
 
           <div class="pass-stamp-strip">
-            <div class="pass-stamp-grid" id="enroll-stamp-grid" aria-hidden="true">${renderStampDotsHtml(0, target)}</div>
+            <div class="pass-stamp-grid" id="enroll-stamp-grid" aria-hidden="true">${renderStampDotsHtml(welcomeStamps, target)}</div>
           </div>
 
           <div class="pass-fields-row mb-0">
@@ -138,6 +153,18 @@ export function renderEnrollPage({ publicCode, apiBase = "", initialData = null 
             </div>
           </div>
         </div>
+      </div>
+
+      <div id="enroll-welcome-badge" class="alert alert-success mt-3${welcomeStamps > 0 ? "" : " hidden"}" role="status">
+        <strong>Welcome Bonus:</strong> <span id="enroll-welcome-text">Join today and start with +${welcomeStamps} free ${welcomeStamps === 1 ? "stamp" : "stamps"}!</span>
+      </div>
+
+      <div id="enroll-ref-banner" class="alert alert-success mt-2 hidden" role="status">
+        <strong>Friend referral applied:</strong> You and your friend will earn bonus stamps on your first scan!
+      </div>
+
+      <div id="enroll-expiry-notice" class="alert alert-warn mt-2${expiryDisclosure ? "" : " hidden"}" role="note">
+        <strong>Expiry policy:</strong> <span id="enroll-expiry-text">${escapeHtml(expiryDisclosure)}</span>
       </div>
 
       <div class="card mt-3">
@@ -248,11 +275,15 @@ export function renderCardPage({ passToken, apiBase = "", initialData = null, qr
   const ink = pickInkHex(bg);
   const target = Number(card?.target) || 8;
   const balance = Number(card?.balance) || 0;
+  const rewardsAvailable = Math.max(0, Number(card?.rewardsAvailable ?? 0));
   const businessName = card?.businessName || "Stampies Card";
   const customerName = card?.customerName || "Member Pass";
   const rewardText = card?.rewardText || "Loyalty Card";
   const passId = card?.passId || passToken;
-  const st = normalizeStateMeta(card?.state, card?.rewardAvailable || balance >= target);
+  const memberCode = card?.memberCode || String(passId || "").replace(/^stp_/i, "").slice(0, 6).toUpperCase();
+  const lastMessage = card?.lastMessage ? String(card.lastMessage) : "";
+  const referralUrl = card?.referralUrl && /^https?:\/\//i.test(card.referralUrl) ? card.referralUrl : "";
+  const st = normalizeStateMeta(card?.state, card?.rewardAvailable || rewardsAvailable > 0 || balance >= target);
 
   const links = [];
   if (card?.menuUrl && /^https?:\/\//i.test(card.menuUrl)) {
@@ -311,10 +342,18 @@ export function renderCardPage({ passToken, apiBase = "", initialData = null, qr
           <div class="pass-barcode-foot">
             <div class="qr-frame">
               <div class="pass-qr-box" id="card-qr">${qrSvg}</div>
-              <span class="pass-serial" id="card-pass-id">${escapeHtml(passId)}</span>
+              <span class="pass-serial" id="card-pass-id" style="font-size: 1rem; font-weight: 700; letter-spacing: 0.08em;">#${escapeHtml(memberCode)}</span>
             </div>
           </div>
         </div>
+      </div>
+
+      <div id="card-banked-rewards" class="alert alert-success mt-3${rewardsAvailable > 0 ? "" : " hidden"}" role="status">
+        <strong id="card-banked-rewards-text">${rewardsAvailable} ${rewardsAvailable === 1 ? "reward" : "rewards"} ready to claim!</strong> Show this QR code at the counter.
+      </div>
+
+      <div id="card-last-message" class="alert alert-warn mt-3${lastMessage ? "" : " hidden"}" role="status">
+        <strong id="card-last-message-sender">Update from ${escapeHtml(businessName)}:</strong> <span id="card-last-message-text">${escapeHtml(lastMessage)}</span>
       </div>
 
       <div id="card-state-banner" class="alert mt-3 ${st.banner ? escapeAttr(st.tone) : "hidden"}" role="status">${escapeHtml(st.banner)}</div>
@@ -328,6 +367,15 @@ export function renderCardPage({ passToken, apiBase = "", initialData = null, qr
               <span>Add to Apple Wallet</span>
             </a>
             <button type="button" class="btn btn-secondary${googleGrant?.token ? "" : " hidden"}" id="card-google-wallet">Add to Google Wallet</button>
+          </div>
+
+          <div id="card-referral-box" class="card-inner${referralUrl ? "" : " hidden"}">
+            <div class="caption">Refer a Friend</div>
+            <p class="small mt-1 mb-1">Share with a friend - you both earn bonus stamps on their first scan!</p>
+            <div class="row">
+              <input id="card-referral-url" class="input mono" style="flex: 1; font-size: 0.8rem;" type="text" readonly value="${escapeAttr(referralUrl)}" aria-label="Referral link">
+              <button type="button" class="btn btn-secondary btn-sm" id="card-copy-referral" data-referral-url="${escapeAttr(referralUrl)}">Copy Link</button>
+            </div>
           </div>
 
           <div id="card-wifi-box" class="card-inner${card?.wifiSsid || card?.wifiPassword ? "" : " hidden"}">

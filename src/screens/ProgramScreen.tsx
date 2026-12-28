@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Share,
   StyleSheet,
   Switch,
@@ -11,9 +12,24 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { ApiError, apiClient } from "../lib/api";
-import type { MerchantSummary, ProgramRecord } from "../lib/contracts";
+import type { MerchantSummary, ProgramRecord, StampIconKey } from "../lib/contracts";
 import { QrCode } from "../components/QrCode";
 import { spacing, type, useTheme } from "../theme";
+
+const STAMP_ICON_LABELS: Record<StampIconKey, string> = {
+  coffee: "Coffee",
+  star: "Star",
+  heart: "Heart",
+  croissant: "Bakery",
+  scissors: "Salon",
+  dumbbell: "Fitness",
+  burger: "Burger",
+  cocktail: "Drinks",
+  paw: "Pets",
+  sparkle: "Sparkle",
+};
+
+const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 interface ProgramScreenProps {
   merchant: MerchantSummary;
@@ -116,6 +132,20 @@ export function ProgramScreen({
     }
   }
 
+  async function handleOpenStandee() {
+    if (!program) return;
+    setFeedback(null);
+    try {
+      const url = apiClient.getStandeeUrl(merchant.businessId, program.id);
+      await Linking.openURL(url);
+    } catch {
+      setFeedback({
+        ok: false,
+        text: "Could not open the printable A5 counter standee.",
+      });
+    }
+  }
+
   const isPublished =
     program.status === "active" || program.status === "published";
   const canEditProgram =
@@ -191,6 +221,27 @@ export function ProgramScreen({
     : program.status === "paused"
       ? theme.colors.peach
       : theme.colors.muted;
+
+  const stampIconLabel =
+    STAMP_ICON_LABELS[program.stampIcon ?? "coffee"] ?? "Coffee";
+  const welcomeBonusLabel =
+    (program.welcomeStamps ?? 0) > 0
+      ? `+${program.welcomeStamps} ${program.welcomeStamps === 1 ? "stamp" : "stamps"}`
+      : "Off";
+  const milestoneLabel =
+    program.milestoneAt != null
+      ? `Stamp ${program.milestoneAt}${program.milestoneReward ? `: ${program.milestoneReward}` : ""}`
+      : "Off";
+  const referralLabel = program.referralEnabled
+    ? `+${program.referralBonusStamps ?? 1} ${(program.referralBonusStamps ?? 1) === 1 ? "stamp" : "stamps"}`
+    : "Off";
+  const doubleDaysLabel =
+    program.doubleStampDays && program.doubleStampDays.length > 0
+      ? program.doubleStampDays
+          .map((d) => WEEKDAY_SHORT[d])
+          .filter(Boolean)
+          .join(", ")
+      : "None";
 
   return (
     <View style={styles.root}>
@@ -351,6 +402,56 @@ export function ProgramScreen({
               )}
             </TouchableOpacity>
           ) : null}
+        </View>
+
+        <TouchableOpacity
+          accessibilityRole="button"
+          onPress={() => void handleOpenStandee()}
+          style={[
+            styles.secondaryBtn,
+            {
+              backgroundColor: theme.colors.surface2,
+              borderColor: theme.colors.border,
+            },
+          ]}
+        >
+          <Ionicons name="print-outline" size={18} color={theme.colors.text} />
+          <Text style={[styles.secondaryBtnText, { color: theme.colors.text }]}>
+            Print A5 Counter Standee
+          </Text>
+        </TouchableOpacity>
+
+        <View
+          style={[
+            styles.summaryBox,
+            {
+              backgroundColor: theme.colors.surface2,
+              borderColor: theme.colors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.kicker, { color: theme.colors.muted }]}>
+            ACTIVE COMMERCIAL RULES
+          </Text>
+          {[
+            { label: "Stamp Icon", value: stampIconLabel },
+            { label: "Welcome Bonus", value: welcomeBonusLabel },
+            { label: "Milestone", value: milestoneLabel },
+            { label: "Referral", value: referralLabel },
+            { label: "Double-Stamp Days", value: doubleDaysLabel },
+          ].map((row) => (
+            <View key={row.label} style={styles.summaryRow}>
+              <Text style={[styles.ruleSub, { color: theme.colors.muted }]}>
+                {row.label}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[styles.summaryVal, { color: theme.colors.text }]}
+              >
+                {row.value}
+              </Text>
+            </View>
+          ))}
         </View>
       </View>
 
@@ -733,6 +834,24 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 10,
     paddingVertical: 4,
+  },
+  summaryBox: {
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
+    gap: 6,
+    padding: 12,
+  },
+  summaryRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  summaryVal: {
+    ...type.caption,
+    flexShrink: 1,
+    fontWeight: "700",
+    textAlign: "right",
   },
   title: {
     ...type.title,

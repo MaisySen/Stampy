@@ -25,6 +25,7 @@ interface PassInstallScreenProps {
 export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) {
   const { theme } = useTheme();
   const [busy, setBusy] = useState(false);
+  const [issuedMemberCode, setIssuedMemberCode] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,20 +43,29 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
     setBusy(true);
     try {
       const enrolled = await apiClient.enrollPublicProgram(program.publicCode, {
-        customerName: "Test Pass",
+        customerName: "Preview Card",
         marketingOptIn: false,
+        isTest: true,
       });
+
+      const rawMemberCode = (enrolled as { memberCode?: string | null })
+        .memberCode;
+      const formattedMemberCode =
+        typeof rawMemberCode === "string" && rawMemberCode.trim() !== ""
+          ? `#${rawMemberCode.trim().replace(/^#/, "")}`
+          : null;
+      setIssuedMemberCode(formattedMemberCode);
 
       if (target === "apple") {
         if (enrolled.appleGrant?.token) {
           const pkpassUrl = `${apiClient.getBaseUrl()}/api/v1/public/wallet/apple/${encodeURIComponent(enrolled.appleGrant.token)}`;
           await openExternalUrl(pkpassUrl);
           setStatusMessage(
-            "Opened Apple Wallet pass handoff in Safari. Tap Add in the sheet to save.",
+            "Opened Apple Wallet preview card handoff in Safari. Tap Add in the sheet to save.",
           );
         } else {
           await openExternalUrl(enrolled.cardUrl);
-          setStatusMessage("Opened your live web pass card.");
+          setStatusMessage("Opened your live web preview card.");
         }
         return;
       }
@@ -66,23 +76,23 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
             enrolled.googleGrant.token,
           );
           await openExternalUrl(saveUrl);
-          setStatusMessage("Opened Google Wallet Save URL.");
+          setStatusMessage("Opened Google Wallet Save URL for preview card.");
         } else {
           await openExternalUrl(enrolled.cardUrl);
           setStatusMessage(
-            "Opened your live Digital Web Pass card (Google Wallet issuer is not configured on this server).",
+            "Opened your live Digital Web Pass preview card (Google Wallet issuer is not configured on this server).",
           );
         }
         return;
       }
 
       await openExternalUrl(enrolled.cardUrl);
-      setStatusMessage("Opened live Web Pass in browser.");
+      setStatusMessage("Opened live Web Pass preview card in browser.");
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Could not issue test pass. Verify the program is published and server is reachable.",
+          : "Could not issue preview card. Verify the program is published and server is reachable.",
       );
     } finally {
       setBusy(false);
@@ -104,7 +114,7 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
     <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
       <View style={styles.header}>
         <TouchableOpacity
-          accessibilityLabel="Close test pass install"
+          accessibilityLabel="Close preview card install"
           accessibilityRole="button"
           onPress={onClose}
           style={[
@@ -118,7 +128,7 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
           <Ionicons name="chevron-back" size={22} color={theme.colors.text} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
-          Test Wallet Pass
+          Preview & Add My Card
         </Text>
         <View style={{ width: spacing.touchMin }} />
       </View>
@@ -137,20 +147,21 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
           ]}
         >
           <Text style={[styles.kicker, { color: theme.colors.muted }]}>
-            LIVE SERVER HANDOFF
+            MERCHANT PREVIEW CARD
           </Text>
           <Text style={[styles.title, { color: theme.colors.text }]}>
             {program.businessName}
           </Text>
           <Text style={[styles.body, { color: theme.colors.muted }]}>
-            {program.target} stamps for {program.rewardText}. Enrolls a real test
-            pass on the server and launches your device's native Wallet handoff.
+            {program.target} stamps for {program.rewardText}. Preview cards are
+            excluded from live customer lists and analytics so you can safely
+            try your Wallet card on your own phone.
           </Text>
 
           <View style={styles.qrCenter}>
             <QrCode value={program.shareUrl} size={172} />
             <Text style={[styles.caption, { color: theme.colors.muted }]}>
-              Scan from another phone to test customer enrollment
+              Scan from another phone to preview customer enrollment
             </Text>
           </View>
 
@@ -253,6 +264,25 @@ export function PassInstallScreen({ program, onClose }: PassInstallScreenProps) 
             </Text>
           </TouchableOpacity>
 
+          {issuedMemberCode ? (
+            <View
+              style={[
+                styles.memberBadge,
+                {
+                  backgroundColor: theme.colors.surface2,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Text style={[styles.kicker, { color: theme.colors.muted }]}>
+                PREVIEW MEMBER CODE
+              </Text>
+              <Text style={[styles.memberCodeText, { color: theme.colors.text }]}>
+                {issuedMemberCode}
+              </Text>
+            </View>
+          ) : null}
+
           {statusMessage ? (
             <Text style={[styles.statusText, { color: theme.colors.green }]}>
               {statusMessage}
@@ -304,6 +334,19 @@ const styles = StyleSheet.create({
   },
   kicker: {
     ...type.label,
+  },
+  memberBadge: {
+    alignItems: "center",
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
+    gap: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  memberCodeText: {
+    fontSize: 18,
+    fontWeight: "700",
+    letterSpacing: 1,
   },
   primaryBtn: {
     alignItems: "center",

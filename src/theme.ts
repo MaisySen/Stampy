@@ -1,5 +1,23 @@
-import React, { createContext, useContext, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { StyleSheet, useColorScheme, type TextStyle } from "react-native";
+
+const THEME_STORAGE_KEY = "stampies:theme_mode";
+
+function getThemeStorage(): {
+  getItem(key: string): Promise<string | null> | string | null;
+  setItem(key: string, value: string): Promise<void> | void;
+} | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require("@react-native-async-storage/async-storage") as {
+      default?: { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
+    };
+    if (mod?.default) return mod.default;
+  } catch {
+    // Fallback for Node unit tests
+  }
+  return null;
+}
 
 /**
  * Counterpress theme for Stampies.
@@ -202,14 +220,39 @@ export function ThemeProvider({
   children: React.ReactNode;
 }) {
   const systemScheme = useColorScheme();
-  const [preference, setPreference] = useState<ThemeMode>(initialMode);
+  const [preference, setPreferenceState] = useState<ThemeMode>(initialMode);
+
+  useEffect(() => {
+    let cancelled = false;
+    const storage = getThemeStorage();
+    if (!storage) return;
+    Promise.resolve(storage.getItem(THEME_STORAGE_KEY))
+      .then((saved) => {
+        if (!cancelled && (saved === "dark" || saved === "light" || saved === "system")) {
+          setPreferenceState(saved);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const setPreference = useCallback((mode: ThemeMode) => {
+    setPreferenceState(mode);
+    const storage = getThemeStorage();
+    if (storage) {
+      Promise.resolve(storage.setItem(THEME_STORAGE_KEY, mode)).catch(() => {});
+    }
+  }, []);
+
   const theme = useMemo(
     () => getTheme(preference, systemScheme === "light" ? "light" : "dark"),
     [preference, systemScheme],
   );
   const value = useMemo(
     () => ({ preference, setPreference, theme }),
-    [preference, theme],
+    [preference, setPreference, theme],
   );
   return React.createElement(ThemeContext.Provider, { value }, children);
 }

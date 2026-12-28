@@ -162,14 +162,14 @@ function StampiesAppShell() {
       queueRef.current = queue;
       refreshQueueSnapshot();
       const drain = createOfflineSyncDrain(queue, async (stamp) => {
-        const locId = activeLocationRef.current ?? "default";
+        const locId = stamp.locationId ?? activeLocationRef.current ?? "default";
         await apiClient.issueStamp(
           {
             businessId: stamp.businessId,
             passId: stamp.passId,
             locationId: locId,
             method: "QR",
-            count: 1,
+            count: stamp.count ?? 1,
           },
           stamp.id,
         );
@@ -258,12 +258,14 @@ function StampiesAppShell() {
     setInstallOpen(false);
   }
 
-  function handleEnqueueOfflineStamp(passId: string) {
+  function handleEnqueueOfflineStamp(passId: string, count?: number) {
     if (!activeMerchant || !queueRef.current) return;
     queueRef.current.enqueue({
       id: generateIdempotencyKey(),
       passId,
       businessId: activeMerchant.businessId,
+      locationId: activeLocationId ?? undefined,
+      count: count ?? 1,
       createdAtMs: Date.now(),
     });
     refreshQueueSnapshot();
@@ -278,16 +280,7 @@ function StampiesAppShell() {
   function handleRetryDropped() {
     const q = queueRef.current;
     if (!q) return;
-    const dropped = q.dropped();
-    q.clear();
-    for (const item of dropped) {
-      q.enqueue({
-        id: item.id,
-        passId: item.passId,
-        businessId: item.businessId,
-        createdAtMs: item.createdAtMs,
-      });
-    }
+    q.requeueDropped();
     refreshQueueSnapshot();
     void handleSyncNow();
   }
@@ -528,6 +521,13 @@ function StampiesAppShell() {
               merchant={activeMerchant}
               locations={locations}
               onLocationsChanged={setLocations}
+              onMerchantUpdated={(updated) => {
+                setMerchants((prev) =>
+                  prev.map((m) =>
+                    m.businessId === updated.businessId ? updated : m,
+                  ),
+                );
+              }}
               onOpenLocationSwitcher={() => setSwitcherOpen(true)}
               onEnterKioskMode={(staffName) => {
                 setKioskStaffName(staffName);

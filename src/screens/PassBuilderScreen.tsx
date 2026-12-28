@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import {
   ActivityIndicator,
   ScrollView,
   Share,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -17,6 +18,7 @@ import {
   contrastRatio,
   type MerchantSummary,
   type ProgramRecord,
+  type StampIconKey,
 } from "../lib/contracts";
 import {
   BRAND_COLORS,
@@ -25,6 +27,35 @@ import {
   type PreviewPlatform,
 } from "../components/PassPreview";
 import { spacing, type, useTheme } from "../theme";
+
+type IoniconName = ComponentProps<typeof Ionicons>["name"];
+
+const STAMP_ICON_OPTIONS: Array<{
+  key: StampIconKey;
+  label: string;
+  icon: IoniconName;
+}> = [
+  { key: "coffee", label: "Coffee", icon: "cafe-outline" },
+  { key: "star", label: "Star", icon: "star-outline" },
+  { key: "heart", label: "Heart", icon: "heart-outline" },
+  { key: "croissant", label: "Bakery", icon: "restaurant-outline" },
+  { key: "scissors", label: "Salon", icon: "cut-outline" },
+  { key: "dumbbell", label: "Fitness", icon: "barbell-outline" },
+  { key: "burger", label: "Burger", icon: "fast-food-outline" },
+  { key: "cocktail", label: "Drinks", icon: "wine-outline" },
+  { key: "paw", label: "Pets", icon: "paw-outline" },
+  { key: "sparkle", label: "Sparkle", icon: "sparkles-outline" },
+];
+
+const WEEKDAYS: Array<{ day: number; label: string }> = [
+  { day: 0, label: "Sun" },
+  { day: 1, label: "Mon" },
+  { day: 2, label: "Tue" },
+  { day: 3, label: "Wed" },
+  { day: 4, label: "Thu" },
+  { day: 5, label: "Fri" },
+  { day: 6, label: "Sat" },
+];
 
 interface PassBuilderScreenProps {
   merchant: MerchantSummary;
@@ -60,11 +91,30 @@ export function PassBuilderScreen({
     program.expiryDays ? String(program.expiryDays) : "90",
   );
   const [expiryDate, setExpiryDate] = useState(program.expiryDate ?? "");
+  const [welcomeStamps, setWelcomeStamps] = useState(program.welcomeStamps ?? 0);
+  const [milestoneAt, setMilestoneAt] = useState(
+    program.milestoneAt != null ? String(program.milestoneAt) : "",
+  );
+  const [milestoneReward, setMilestoneReward] = useState(
+    program.milestoneReward ?? "",
+  );
+  const [referralEnabled, setReferralEnabled] = useState(
+    program.referralEnabled ?? false,
+  );
+  const [referralBonusStamps, setReferralBonusStamps] = useState(
+    program.referralBonusStamps ?? 1,
+  );
+  const [doubleStampDays, setDoubleStampDays] = useState<number[]>(
+    program.doubleStampDays ?? [],
+  );
 
   // M15 Design
   const [brandColor, setBrandColor] = useState(program.brandColor || "#154734");
   const [coverStyle, setCoverStyle] = useState(
     program.coverStyle || COVERS[0].name,
+  );
+  const [stampIcon, setStampIcon] = useState<StampIconKey>(
+    program.stampIcon ?? "coffee",
   );
   const [photoUrl, setPhotoUrl] = useState(program.photoUrl ?? "");
 
@@ -83,6 +133,9 @@ export function PassBuilderScreen({
   const [previewPlatform, setPreviewPlatform] =
     useState<PreviewPlatform>("apple");
   const [showBack, setShowBack] = useState(false);
+  const [previewStamps, setPreviewStamps] = useState(
+    Math.min(3, program.target),
+  );
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,6 +204,19 @@ export function PassBuilderScreen({
       return;
     }
 
+    const trimmedMilestone = milestoneAt.trim();
+    const parsedMilestoneAt =
+      trimmedMilestone === "" ? null : Number(trimmedMilestone);
+    if (
+      parsedMilestoneAt !== null &&
+      (!Number.isInteger(parsedMilestoneAt) ||
+        parsedMilestoneAt < 1 ||
+        parsedMilestoneAt >= target)
+    ) {
+      setError(`Mid-card milestone must be between 1 and ${target - 1}.`);
+      return;
+    }
+
     setBusy(true);
     try {
       await apiClient.updateProgram(merchant.businessId, program.id, {
@@ -166,9 +232,19 @@ export function PassBuilderScreen({
           expiryPolicy === "fixed_date" && expiryDate.trim() !== ""
             ? expiryDate.trim()
             : null,
+        welcomeStamps,
+        milestoneAt: parsedMilestoneAt,
+        milestoneReward:
+          parsedMilestoneAt !== null && milestoneReward.trim() !== ""
+            ? milestoneReward.trim()
+            : null,
+        referralEnabled,
+        referralBonusStamps,
+        doubleStampDays,
         brandColor: cleanHex,
         foregroundColor: ink,
         coverStyle,
+        stampIcon,
         photoUrl: cleanPhoto || null,
         menuUrl: menuUrl.trim() || null,
         wifiSsid: wifiSsid.trim() || null,
@@ -207,6 +283,16 @@ export function PassBuilderScreen({
     }
   }
 
+  function toggleDoubleStampDay(day: number) {
+    setDoubleStampDays((prev) =>
+      prev.includes(day)
+        ? prev.filter((d) => d !== day)
+        : [...prev, day].sort((a, b) => a - b),
+    );
+  }
+
+  const clampedPreviewStamps = Math.min(previewStamps, target);
+
   const expirySummary =
     expiryPolicy === "rolling_days"
       ? `Expires ${expiryDays || "90"} days after enrollment`
@@ -241,7 +327,7 @@ export function PassBuilderScreen({
       <View style={styles.stepBar}>
         {(
           [
-            { id: 1, label: "1. Details" },
+            { id: 1, label: "1. Rules" },
             { id: 2, label: "2. Design" },
             { id: 3, label: "3. Links" },
             { id: 4, label: "4. Preview" },
@@ -446,6 +532,176 @@ export function PassBuilderScreen({
                 ]}
               />
             ) : null}
+
+            <View
+              style={[
+                styles.divider,
+                { backgroundColor: theme.colors.border },
+              ]}
+            />
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              WELCOME BONUS STAMPS
+            </Text>
+            <View style={styles.chipWrap}>
+              {([0, 1, 2, 3] as const).map((bonus) => {
+                const selected = welcomeStamps === bonus;
+                return (
+                  <TouchableOpacity
+                    key={bonus}
+                    onPress={() => setWelcomeStamps(bonus)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: selected
+                          ? theme.colors.lavender
+                          : theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: selected
+                          ? theme.colors.darkText
+                          : theme.colors.text,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {bonus === 0 ? "None" : `+${bonus}`}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              MID-CARD MILESTONE (OPTIONAL)
+            </Text>
+            <View style={styles.rowGap}>
+              <TextInput
+                value={milestoneAt}
+                onChangeText={(v) => setMilestoneAt(v.replace(/[^0-9]/g, ""))}
+                placeholder={`Stamp # (1-${Math.max(1, target - 1)})`}
+                placeholderTextColor={theme.colors.faint}
+                keyboardType="number-pad"
+                style={[
+                  styles.input,
+                  {
+                    width: 124,
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.text,
+                  },
+                ]}
+              />
+              <TextInput
+                value={milestoneReward}
+                onChangeText={setMilestoneReward}
+                placeholder="Milestone reward (e.g. Free pastry)"
+                placeholderTextColor={theme.colors.faint}
+                style={[
+                  styles.input,
+                  {
+                    flex: 1,
+                    backgroundColor: theme.colors.surface2,
+                    borderColor: theme.colors.border,
+                    color: theme.colors.text,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.stepperRow}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={[styles.label, { color: theme.colors.muted }]}>
+                  REFERRAL BONUS
+                </Text>
+                <Text style={[styles.helperNote, { color: theme.colors.muted }]}>
+                  Reward customers when a referred friend joins and earns a stamp
+                </Text>
+              </View>
+              <Switch
+                value={referralEnabled}
+                onValueChange={setReferralEnabled}
+                trackColor={{
+                  false: theme.colors.surface2,
+                  true: theme.colors.lavenderDeep,
+                }}
+              />
+            </View>
+            {referralEnabled ? (
+              <View style={styles.chipWrap}>
+                {([1, 2, 3] as const).map((stampsBonus) => {
+                  const selected = referralBonusStamps === stampsBonus;
+                  return (
+                    <TouchableOpacity
+                      key={stampsBonus}
+                      onPress={() => setReferralBonusStamps(stampsBonus)}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: selected
+                            ? theme.colors.lavender
+                            : theme.colors.surface2,
+                          borderColor: theme.colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: selected
+                            ? theme.colors.darkText
+                            : theme.colors.text,
+                          fontSize: 13,
+                          fontWeight: "600",
+                        }}
+                      >
+                        +{stampsBonus} {stampsBonus === 1 ? "stamp" : "stamps"}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              DOUBLE-STAMP PROMO DAYS
+            </Text>
+            <View style={styles.chipWrap}>
+              {WEEKDAYS.map((d) => {
+                const selected = doubleStampDays.includes(d.day);
+                return (
+                  <TouchableOpacity
+                    key={d.day}
+                    onPress={() => toggleDoubleStampDay(d.day)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: selected
+                          ? theme.colors.lavender
+                          : theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                        paddingHorizontal: 12,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: selected
+                          ? theme.colors.darkText
+                          : theme.colors.text,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {d.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
         ) : null}
 
@@ -529,6 +785,53 @@ export function PassBuilderScreen({
                 {ink === "#FFFFFF" ? "White" : "Dark"} ink) -{" "}
                 {wcagPass ? "Pass" : "Needs higher contrast"}
               </Text>
+            </View>
+
+            <Text style={[styles.label, { color: theme.colors.muted }]}>
+              STAMP ICON
+            </Text>
+            <View style={styles.chipWrap}>
+              {STAMP_ICON_OPTIONS.map((opt) => {
+                const selected = stampIcon === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => setStampIcon(opt.key)}
+                    style={[
+                      styles.iconChip,
+                      {
+                        backgroundColor: selected
+                          ? theme.colors.lavender
+                          : theme.colors.surface2,
+                        borderColor: selected
+                          ? theme.colors.lavenderDeep
+                          : theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={opt.icon}
+                      size={16}
+                      color={
+                        selected ? theme.colors.darkText : theme.colors.text
+                      }
+                    />
+                    <Text
+                      style={{
+                        color: selected
+                          ? theme.colors.darkText
+                          : theme.colors.text,
+                        fontSize: 13,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
             <Text style={[styles.label, { color: theme.colors.muted }]}>
@@ -813,6 +1116,96 @@ export function PassBuilderScreen({
               </TouchableOpacity>
             </View>
 
+            <View
+              style={[
+                styles.scrubberCard,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <View style={styles.scrubberHeader}>
+                <Text style={[styles.label, { color: theme.colors.muted, marginTop: 0 }]}>
+                  PREVIEW STAMPS ({clampedPreviewStamps}/{target})
+                </Text>
+                <View style={styles.scrubberStepRow}>
+                  <TouchableOpacity
+                    accessibilityLabel="Decrease preview stamps"
+                    onPress={() =>
+                      setPreviewStamps((s) => Math.max(0, Math.min(s, target) - 1))
+                    }
+                    style={[
+                      styles.scrubberPill,
+                      {
+                        backgroundColor: theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: theme.colors.text, fontWeight: "700" }}>
+                      -
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    accessibilityLabel="Increase preview stamps"
+                    onPress={() =>
+                      setPreviewStamps((s) => Math.min(target, Math.min(s, target) + 1))
+                    }
+                    style={[
+                      styles.scrubberPill,
+                      {
+                        backgroundColor: theme.colors.surface2,
+                        borderColor: theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: theme.colors.text, fontWeight: "700" }}>
+                      +
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.scrubberPills}
+              >
+                {Array.from({ length: target + 1 }, (_, n) => {
+                  const selected = clampedPreviewStamps === n;
+                  return (
+                    <TouchableOpacity
+                      key={n}
+                      onPress={() => setPreviewStamps(n)}
+                      style={[
+                        styles.scrubberPill,
+                        {
+                          backgroundColor: selected
+                            ? theme.colors.lavender
+                            : theme.colors.surface2,
+                          borderColor: selected
+                            ? theme.colors.lavenderDeep
+                            : theme.colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: selected
+                            ? theme.colors.darkText
+                            : theme.colors.text,
+                          fontSize: 12,
+                          fontWeight: "700",
+                        }}
+                      >
+                        {n}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+
             <PassPreview
               draft={{
                 businessName,
@@ -830,7 +1223,7 @@ export function PassBuilderScreen({
                 nearbyText,
                 expirySummary,
               }}
-              stamps={Math.min(3, target)}
+              stamps={clampedPreviewStamps}
               qrValue={publishedUrl}
               platform={previewPlatform}
               showBack={showBack}
@@ -984,6 +1377,11 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 12,
   },
+  divider: {
+    height: 1,
+    marginVertical: 4,
+    width: "100%",
+  },
   errorText: {
     marginTop: 10,
     ...type.caption,
@@ -1008,6 +1406,16 @@ const styles = StyleSheet.create({
     height: spacing.touchMin,
     justifyContent: "center",
     width: spacing.touchMin,
+  },
+  iconChip: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 6,
+    justifyContent: "center",
+    minHeight: 40,
+    paddingHorizontal: 12,
   },
   input: {
     borderRadius: spacing.radiusInner,
@@ -1041,6 +1449,34 @@ const styles = StyleSheet.create({
   rowGap: {
     flexDirection: "row",
     gap: 10,
+  },
+  scrubberCard: {
+    borderRadius: spacing.radiusInner,
+    borderWidth: 1,
+    gap: 10,
+    padding: 12,
+  },
+  scrubberHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  scrubberPill: {
+    alignItems: "center",
+    borderRadius: spacing.radiusPill,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 34,
+    minWidth: 34,
+    paddingHorizontal: 10,
+  },
+  scrubberPills: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  scrubberStepRow: {
+    flexDirection: "row",
+    gap: 6,
   },
   scroll: {
     paddingBottom: 48,
