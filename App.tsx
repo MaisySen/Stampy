@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   Modal,
   Platform,
   ScrollView,
@@ -10,6 +11,8 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import * as Font from "expo-font";
+import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import {
   ApiError,
@@ -109,11 +112,16 @@ function StampiesAppShell() {
     }
   }, []);
 
-  // M01: Hydrate runtime server override & SecureStore session on startup
+  // M01: Hydrate runtime server override, icon fonts & SecureStore session on startup
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
+        try {
+          await Font.loadAsync(Ionicons.font);
+        } catch {
+          // Non-fatal: static font plugin fallback still applies
+        }
         await loadApiOriginOverride();
         const session = await authSession.hydrate();
         if (cancelled) return;
@@ -193,6 +201,35 @@ function StampiesAppShell() {
       setTab(allowed[0] ?? "settings");
     }
   }, [activeMerchant, tab]);
+
+  // Android hardware Back button closes full-screen overlays instead of exiting the app
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (legalPage) {
+        setLegalPage(null);
+        return true;
+      }
+      if (unlockOpen) {
+        setUnlockOpen(false);
+        return true;
+      }
+      if (switcherOpen) {
+        setSwitcherOpen(false);
+        return true;
+      }
+      if (installOpen) {
+        setInstallOpen(false);
+        return true;
+      }
+      if (builderOpen) {
+        setBuilderOpen(false);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [legalPage, unlockOpen, switcherOpen, installOpen, builderOpen]);
 
   function handleAuthenticated(payload: {
     user: UserProfile | null;

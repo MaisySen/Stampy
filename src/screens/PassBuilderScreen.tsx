@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   ScrollView,
@@ -42,7 +42,12 @@ export function PassBuilderScreen({
   onClose,
 }: PassBuilderScreenProps) {
   const { theme } = useTheme();
+  const scrollRef = useRef<ScrollView>(null);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [step]);
 
   // M14 Details
   const [businessName, setBusinessName] = useState(program.businessName);
@@ -276,6 +281,7 @@ export function PassBuilderScreen({
       </View>
 
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
