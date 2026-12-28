@@ -1,12 +1,13 @@
 /**
  * Stampies transactional email (password resets, staff invites).
- * Sends through the Resend HTTP API with a Stampies-owned API key.
- * When no key is configured the mailer reports `configured: false`
- * and every send resolves to { sent: false } without throwing, so the
- * API can still answer requests (password reset stays enumeration-safe).
+ * Supports Cloudflare Email Sending REST API (primary, Fintex-owned) and
+ * Resend HTTP API (optional fallback). When no provider is configured,
+ * the mailer reports `configured: false` and every send resolves to
+ * { sent: false } without throwing so password reset stays enumeration-safe.
  */
 
 const RESEND_ENDPOINT = 'https://api.resend.com/emails';
+const CF_API_BASE = 'https://api.cloudflare.com/client/v4';
 
 function escapeHtml(value) {
   return String(value)
@@ -15,6 +16,76 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+export function parseEmailAddress(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const match = /^(.*?)<\s*([^<>\s]+@[^<>\s]+)\s*>$/.exec(raw);
+  if (match) {
+    const name = match[1].trim().replace(/^["']|["']$/g, '');
+    const address = match[2].trim();
+    return name ? { address, name } : address;
+  }
+  return raw;
+}
+
+export function createCloudflareEmailMailer({
+  accountId = '',
+  apiToken = '',
+  from = '',
+  replyTo = '',
+  fetchImpl = globalThis.fetch,
+  log = () => {},
+} = {}) {
+  const cleanAccount = String(accountId || '').trim();
+  const cleanToken = String(apiToken || '').trim();
+  const cleanFrom = parseEmailAddress(from);
+  const cleanReplyTo = parseEmailAddress(replyTo);
+  const configured = Boolean(cleanAccount && cleanToken && cleanFrom && typeof fetchImpl === 'function');
+
+  async function send({ to, subject, text, html }) {
+    if (!configured) {
+      return { sent: false, reason: 'EMAIL_NOT_CONFIGURED' };
+    }
+    const payload = {
+      from: cleanFrom,
+      to: Array.isArray(to) ? to : [to],
+      subject,
+      text,
+    };
+    if (html) payload.html = html;
+    if (cleanReplyTo) payload.reply_to = cleanReplyTo;
+
+    const url = `${CF_API_BASE}/accounts/${encodeURIComponent(cleanAccount)}/email/sending/send`;
+    try {
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cleanToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body?.success !== true) {
+        log(`Cloudflare email send failed with HTTP ${res.status}.`);
+        return { sent: false, reason: `HTTP_${res.status}` };
+      }
+      const delivered = Array.isArray(body?.result?.delivered) ? body.result.delivered.length : 0;
+      const queued = Array.isArray(body?.result?.queued) ? body.result.queued.length : 0;
+      if (delivered + queued === 0) {
+        log('Cloudflare email send returned zero accepted recipients.');
+        return { sent: false, reason: 'NO_RECIPIENT_ACCEPTED' };
+      }
+      return { sent: true, id: body?.result?.message_id ?? null };
+    } catch {
+      log('Cloudflare email send failed: network error.');
+      return { sent: false, reason: 'NETWORK_ERROR' };
+    }
+  }
+
+  return Object.freeze({ configured, provider: 'cloudflare', send });
 }
 
 export function createResendMailer({
@@ -54,7 +125,35 @@ export function createResendMailer({
     }
   }
 
-  return Object.freeze({ configured, send });
+  return Object.freeze({ configured, provider: 'resend', send });
+}
+
+export function createTransactionalMailer({
+  cloudflareAccountId = '',
+  cloudflareToken = '',
+  resendApiKey = '',
+  from = '',
+  replyTo = '',
+  fetchImpl = globalThis.fetch,
+  log = () => {},
+} = {}) {
+  if (cloudflareAccountId && cloudflareToken && from) {
+    return createCloudflareEmailMailer({
+      accountId: cloudflareAccountId,
+      apiToken: cloudflareToken,
+      from,
+      replyTo,
+      fetchImpl,
+      log,
+    });
+  }
+  return createResendMailer({
+    apiKey: resendApiKey,
+    from,
+    replyTo,
+    fetchImpl,
+    log,
+  });
 }
 
 export function passwordResetEmail({ origin, token, expiresAt }) {

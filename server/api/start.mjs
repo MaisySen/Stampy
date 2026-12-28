@@ -10,7 +10,7 @@ import { createAppleSigner, createGoogleSigner } from '../wallet/signing.mjs';
 import { createAppleWalletPushSender } from '../wallet/apple-push.mjs';
 import { resolvePgSsl, runMigrations } from './migrate.mjs';
 import { createPlatformServer } from './platform-server.mjs';
-import { createResendMailer } from './email.mjs';
+import { createTransactionalMailer } from './email.mjs';
 
 function normalizePem(value) {
   if (!value || typeof value !== 'string') return '';
@@ -173,7 +173,9 @@ export function loadPlatformConfig(env = process.env) {
     stripe,
     adminEmails,
     email: {
-      apiKey: env.STAMPIES_RESEND_API_KEY || '',
+      cloudflareAccountId: env.STAMPIES_CF_ACCOUNT_ID || '',
+      cloudflareToken: env.STAMPIES_CF_EMAIL_TOKEN || '',
+      resendApiKey: env.STAMPIES_RESEND_API_KEY || '',
       from: env.STAMPIES_EMAIL_FROM || '',
       replyTo: env.STAMPIES_EMAIL_REPLY_TO || 'contact@fintex.au',
     },
@@ -207,7 +209,7 @@ async function main() {
     wallet: config.wallet,
     stripe: config.stripe,
     adminEmails: config.adminEmails,
-    mailer: createResendMailer({ ...config.email, log: (msg) => console.log(msg) }),
+    mailer: createTransactionalMailer({ ...config.email, log: (msg) => console.log(msg) }),
     log: (msg) => console.log(msg),
   });
 
