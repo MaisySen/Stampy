@@ -13,6 +13,15 @@ const RUBY_SNIPPET = `
         end
       end
     end
+    Dir.glob(File.join(installer.sandbox.root.to_s, 'fmt', 'include', 'fmt', '*.h')).each do |hdr|
+      next unless File.file?(hdr)
+      content = File.read(hdr)
+      patched = content.gsub(/#\\s*define\\s+FMT_USE_CONSTEVAL\\s+1\\b/, '#  define FMT_USE_CONSTEVAL 0')
+      if patched != content
+        File.chmod(0644, hdr)
+        File.write(hdr, patched)
+      end
+    end
 `;
 
 module.exports = function withXcode27MinDeploymentTarget(config) {
